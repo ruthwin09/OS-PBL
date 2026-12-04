@@ -112,6 +112,10 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near play_pikachu_command
 
+	mov di, color_string		; 'COLOR' entered?
+	call os_string_compare
+	jc near set_color_command
+
     mov di, team_string             ; 'TEAM' entered?
     call os_string_compare
     jc near print_team
@@ -362,6 +366,82 @@ print_team:
 clear_screen:
 	call os_clear_screen
 	jmp get_cmd
+
+
+; ------------------------------------------------------------------
+; set_color_command -- Week 10 Team Extension: Dynamic VGA UI Palette
+; Usage: COLOR [0..5]
+; 0 = Classic White/Black, 1 = Green CRT Phosphor, 2 = Amber CRT,
+; 3 = Ocean Blue, 4 = Purple Vapor, 5 = Cyan Terminal
+set_color_command:
+	mov word si, [param_list]
+	call os_string_parse
+	cmp ax, 0			; Check if an option was supplied
+	je .show_menu
+
+	mov si, ax
+	mov al, [si]
+	cmp al, '0'
+	je .c0
+	cmp al, '1'
+	je .c1
+	cmp al, '2'
+	je .c2
+	cmp al, '3'
+	je .c3
+	cmp al, '4'
+	je .c4
+	cmp al, '5'
+	je .c5
+	jmp .invalid
+
+.c0:
+	mov bh, 0x07			; Normal white on black
+	jmp .apply
+.c1:
+	mov bh, 0x0A			; Bright green on black (Matrix CRT)
+	jmp .apply
+.c2:
+	mov bh, 0x0E			; Bright yellow/amber on black
+	jmp .apply
+.c3:
+	mov bh, 0x1F			; Bright white on blue (Turbo C / DOS style)
+	jmp .apply
+.c4:
+	mov bh, 0x5F			; Bright white on magenta
+	jmp .apply
+.c5:
+	mov bh, 0x3F			; Bright white on cyan
+	jmp .apply
+
+.apply:
+	push bx
+	mov dx, 0
+	call os_move_cursor
+	mov ah, 6			; Scroll full screen with new attribute
+	mov al, 0
+	mov cx, 0
+	mov dh, 24
+	mov dl, 79
+	int 10h
+	pop bx
+	mov si, .success_msg
+	call os_print_string
+	jmp get_cmd
+
+.show_menu:
+	mov si, .menu_msg
+	call os_print_string
+	jmp get_cmd
+
+.invalid:
+	mov si, .invalid_msg
+	call os_print_string
+	jmp get_cmd
+
+	.success_msg	db 'Color theme applied successfully!', 13, 10, 0
+	.invalid_msg	db 'Invalid theme number. Use 0 to 5.', 13, 10, 0
+	.menu_msg	db 'COLOR [0-5]: 0=Mono 1=Green 2=Amber 3=Blue 4=Purple 5=Cyan', 13, 10, 0
 
 
 ; ------------------------------------------------------------------
@@ -1198,6 +1278,7 @@ exit:
 	copy_string		db 'COPY', 0
 	size_string		db 'SIZE', 0
 	stat_string		db 'STAT', 0
+	color_string		db 'COLOR', 0
 	pikachu_string		db 'PIKACHU', 0
 	pikachu_msg		db 'Pika! Pikachu sound!', 13, 10, 0
     team_string             db 'TEAM', 0
