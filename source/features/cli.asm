@@ -953,7 +953,7 @@ exit:
 	bas_extension		db '.BAS', 0
 	pcx_extension		db '.PCX', 0
 
-	prompt			db '> ', 0
+	prompt                  db 'RUTHWIN> ', 0
 
 	help_text		db 'Commands: DIR, LS, COPY, REN, DEL, CAT, SIZE, CLS, HELP, TIME, DATE, VER, EXIT', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
