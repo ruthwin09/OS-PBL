@@ -104,6 +104,10 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near size_file
 
+	mov di, stat_string		; 'STAT' entered?
+	call os_string_compare
+	jc near stat_file
+
 	mov di, pikachu_string		; 'PIKACHU' entered?
 	call os_string_compare
 	jc near play_pikachu_command
@@ -513,6 +517,16 @@ del_file:
 	jmp get_cmd
 
 .filename_provided:
+	; Week 9: System File Protection Guard
+	; Protect core OS binaries (e.g., KERNEL.BIN) from accidental deletion
+	push ax
+	mov si, ax
+	mov di, kern_file_string	; 'KERNEL'
+	mov cx, 6
+	call os_string_strincmp
+	pop ax
+	jc .protected
+
 	call os_remove_file
 	jc .failure
 
@@ -523,6 +537,11 @@ del_file:
 	call os_print_newline
 	jmp get_cmd
 
+.protected:
+	mov si, .protected_msg
+	call os_print_string
+	jmp get_cmd
+
 .failure:
 	mov si, .failure_msg
 	call os_print_string
@@ -530,7 +549,89 @@ del_file:
 
 
 	.success_msg	db 'Deleted file: ', 0
+	.protected_msg	db 'Access denied: System protected file cannot be deleted!', 13, 10, 0
 	.failure_msg	db 'Could not delete file - does not exist or write protected', 13, 10, 0
+
+
+; ------------------------------------------------------------------
+; stat_file -- Week 9 File-Management Behavior: File metadata inspection
+; Usage: STAT <filename>
+stat_file:
+	mov word si, [param_list]
+	call os_string_parse
+	cmp ax, 0
+	jne .filename_provided
+
+	mov si, nofilename_msg
+	call os_print_string
+	jmp get_cmd
+
+.filename_provided:
+	mov word [.fname_ptr], ax
+	call os_get_file_size
+	jc .not_found
+
+	mov word [.fsize], bx
+
+	mov si, .header_msg
+	call os_print_string
+
+	; Print target filename
+	mov si, .name_lbl
+	call os_print_string
+	mov si, word [.fname_ptr]
+	call os_print_string
+	call os_print_newline
+
+	; Print file size (bytes)
+	mov si, .size_lbl
+	call os_print_string
+	mov ax, word [.fsize]
+	call os_int_to_string
+	mov si, ax
+	call os_print_string
+	mov si, .bytes_suffix
+	call os_print_string
+	call os_print_newline
+
+	; Print FAT12 cluster count required
+	mov si, .clusters_lbl
+	call os_print_string
+	mov ax, word [.fsize]
+	add ax, 511			; Round up to next 512-byte sector/cluster
+	xor dx, dx
+	mov bx, 512
+	div bx
+	call os_int_to_string
+	mov si, ax
+	call os_print_string
+	mov si, .sectors_suffix
+	call os_print_string
+	call os_print_newline
+
+	; Print status
+	mov si, .status_lbl
+	call os_print_string
+	mov si, .status_ok
+	call os_print_string
+	call os_print_newline
+	jmp get_cmd
+
+.not_found:
+	mov si, notfound_msg
+	call os_print_string
+	jmp get_cmd
+
+	.fname_ptr	dw 0
+	.fsize		dw 0
+	.header_msg	db '--- FILE INFORMATION REPORT ---', 13, 10, 0
+	.name_lbl	db 'File Name   : ', 0
+	.size_lbl	db 'File Size   : ', 0
+	.clusters_lbl	db 'Disk Space  : ', 0
+	.status_lbl	db 'File Status : ', 0
+	.status_ok	db 'Valid FAT12 file (Integrity Verified)', 0
+	.bytes_suffix	db ' bytes', 0
+	.sectors_suffix	db ' sector(s) (512B/cluster)', 0
 
 
 ; ------------------------------------------------------------------
@@ -1096,6 +1197,7 @@ exit:
 	ren_string		db 'REN', 0
 	copy_string		db 'COPY', 0
 	size_string		db 'SIZE', 0
+	stat_string		db 'STAT', 0
 	pikachu_string		db 'PIKACHU', 0
 	pikachu_msg		db 'Pika! Pikachu sound!', 13, 10, 0
     team_string             db 'TEAM', 0

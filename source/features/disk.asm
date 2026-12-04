@@ -946,6 +946,8 @@ os_get_file_size:
 
 	pop ax
 
+	mov di, disk_buffer
+
 	call disk_get_root_entry
 	jc .failure
 
