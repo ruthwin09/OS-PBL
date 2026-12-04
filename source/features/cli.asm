@@ -70,7 +70,7 @@ get_cmd:				; Main processing loop
 
 	mov di, dir_string		; 'DIR' entered?
 	call os_string_compare
-	jc near list_directory
+	jc near dir_list
 
 	mov di, ver_string		; 'VER' entered?
 	call os_string_compare
@@ -113,7 +113,7 @@ get_cmd:				; Main processing loop
     jc near print_team
 	mov di, list_string		; 'LS' entered?
 	call os_string_compare
-	jc dir_list
+	jc near list_directory
 
 
 	; If the user hasn't entered any of the above commands, then we
@@ -673,12 +673,13 @@ ParaPerEntry	equ 2			; 32 bytes/entry => 2 paragraphs
 dir_list:
 	push es
 	pusha
+	mov word [dir_file_count], 0	; Count only printable file entries
 
 	call disk_read_root_dir
 	jnc .cont1
 	mov si, .readfail_msg
 	call os_print_string
-	jmp short .done
+	jmp short .cleanup
 
   .cont1:
 ;	mov di, bx			; ES:DI points to directory buffer
@@ -714,6 +715,7 @@ dir_list:
 	je .next_entry
 
 	call dir_entry_dump		; ES:DI points to entry
+	inc word [dir_file_count]
 	dec cx
 
   .next_entry:
@@ -734,6 +736,15 @@ dir_list:
 	jmp .outer_loop
 
   .done:
+	mov si, .total_msg
+	call os_print_string
+	mov ax, [dir_file_count]
+	call os_int_to_string
+	mov si, ax
+	call os_print_string
+	call os_print_newline
+
+  .cleanup:
 	call os_print_newline
 	popa
 	pop es
@@ -741,8 +752,9 @@ dir_list:
 
 
 	.readfail_msg	db 'Unable to read disk directory', 0
-	.header_msg	db '    Name         attr         created          last write      first     bytes', 13, 10, 0
-	.footer_msg	db 'Press key for next page', 0
+	.header_msg	db 'RUTHWIN OS - DIRECTORY LISTING', 13, 10, '    Name         attr         created          last write      first     bytes', 13, 10, 0
+	.footer_msg	db 'Press key for next page (Esc to stop)', 0
+	.total_msg	db 13, 10, 'Files listed: ', 0
 
 
 ; ---------------------------------------------------------------------
@@ -1050,6 +1062,7 @@ exit:
 	input			times 64 db 0
 	command			times 32 db 0
 
+	dir_file_count		dw 0
 	dirlist			times 1024 db 0
 	tmp_string		times 15 db 0
 
