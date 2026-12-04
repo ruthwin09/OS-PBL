@@ -1,0 +1,22 @@
+# Backup & intermediate checkpoint files (history preserved cleanly via Git commits)
+*.backup
+*-backup
+*.week*-backup
+*.before-*
+*.broken-*
+*.pikachu-*
+c_src/examples/backup/
+c_src/examples/*-before-*
+
+# Intermediate floppy image checkpoints
+disk_images/gmuos.before-*.flp
+disk_images/gmuos.pikachu-audio-failed.flp
+disk_images/gmuos.week6-complete.flp
+disk_images/gmuos.week7-8-test.flp
+disk_images/gmuos.kety-sana-complete.flp
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
