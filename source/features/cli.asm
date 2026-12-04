@@ -123,6 +123,14 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near list_directory
 
+	mov di, game_string		; 'GAME' entered?
+	call os_string_compare
+	jc near launch_game
+
+	mov di, shuttle_string		; 'SHUTTLE' entered?
+	call os_string_compare
+	jc near launch_game
+
 
 	; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
@@ -250,6 +258,28 @@ no_kernel_allowed:
 	mov si, kern_warn_msg
 	call os_print_string
 
+	jmp get_cmd
+
+
+; ------------------------------------------------------------------
+
+launch_game:
+	mov ax, shuttle_file_string
+	mov bx, 0
+	mov cx, 32768
+	call os_load_file
+	jc .not_found
+
+	mov ax, 0
+	mov bx, 0
+	mov cx, 0
+	mov dx, 0
+	call 32768
+	jmp get_cmd
+
+.not_found:
+	mov si, notfound_msg
+	call os_print_string
 	jmp get_cmd
 
 
@@ -1283,6 +1313,9 @@ exit:
 	pikachu_msg		db 'Pika! Pikachu sound!', 13, 10, 0
     team_string             db 'TEAM', 0
     team_text               db 'RUTHWIN OS - UE25CS2304 Operating System PBL', 13, 10, 0
+	game_string		db 'GAME', 0
+	shuttle_string		db 'SHUTTLE', 0
+	shuttle_file_string	db 'SHUTTLE.BIN', 0
 	list_string		db 'LS', 0
 
 	kern_file_string	db 'KERNEL', 0
