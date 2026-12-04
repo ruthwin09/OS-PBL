@@ -1285,7 +1285,7 @@ exit:
 	pcx_extension		db '.PCX', 0
 
 	prompt                  db 'RUTHWIN> ', 0
-    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR/LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | EXIT=quit', 13, 10, 0
+    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR=details | LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | STAT=fileinfo | COLOR=palette | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | SHUTTLE=game | CAMERA=webcam | EXIT=quit', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
