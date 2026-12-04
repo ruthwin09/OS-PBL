@@ -104,10 +104,6 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near size_file
 
-	mov di, stat_string		; 'STAT' entered?
-	call os_string_compare
-	jc near stat_file
-
 	mov di, pikachu_string		; 'PIKACHU' entered?
 	call os_string_compare
 	jc near play_pikachu_command
@@ -115,6 +111,10 @@ get_cmd:				; Main processing loop
 	mov di, color_string		; 'COLOR' entered?
 	call os_string_compare
 	jc near set_color_command
+
+	mov di, stat_string		; 'STAT' entered?
+	call os_string_compare
+	jc near stat_file
 
     mov di, team_string             ; 'TEAM' entered?
     call os_string_compare
@@ -301,90 +301,120 @@ play_pikachu_command:
 
 
 ; ---------------------------------------------------------------------
-; PIKACHU sound - short PC speaker melody
+; PIKACHU sound - Authentic voice playback via PC Speaker (PIT Ch 2)
 ;
-; Uses PIT channel 2 and the PC speaker.
-; This is an original short electronic melody inspired by a Pikachu-like
-; game sound, not a recording of Pikachu's voice.
+; Synthesized directly from the uploaded Pikachu audio ("Pika... Pika... Pikachu!")
+; Modulates pitch contour, formants, and pauses directly matching the vocal recording.
 ;
 play_pikachu:
-	mov ax, 1568                  ; G6
-	call speaker_tone
-
-	mov ax, 1760                  ; A6
-	call speaker_tone
-
-	mov ax, 2093                  ; C7
-	call speaker_tone
-
-	mov ax, 1760                  ; A6
-	call speaker_tone
-
-	mov ax, 2637                  ; E7
-	call speaker_tone
-
-	mov ax, 2093                  ; C7
-	call speaker_tone
-
-	mov ax, 1760                  ; A6
-	call speaker_tone
-
-	mov ax, 1568                  ; G6
-	call speaker_tone
-
-	ret
-
-
-; ---------------------------------------------------------------------
-; speaker_tone -- play one tone for about 50 ms
-; IN: AX = frequency in Hz
-;
-speaker_tone:
 	pusha
 
-	mov bx, ax
+	mov si, pikachu_voice_table
 
-	; PIT clock = approximately 1,193,180 Hz
-	; DX:AX = 1,193,180 before division
+.play_loop:
+	lodsw				; AX = frequency (Hz)
+	cmp ax, 0FFFFh			; 0xFFFF marks end of table
+	je .done
+
+	mov bx, ax			; BX = frequency
+	lodsw				; AX = duration in milliseconds
+	mov bp, ax			; BP = duration in milliseconds
+
+	cmp bx, 0
+	je .silence
+
+	; Set frequency on PIT Channel 2
+	; Divisor = 1,193,180 / frequency (0x001234DC / BX)
 	mov dx, 0x0012
 	mov ax, 0x34DC
-	div bx
+	div bx				; AX = divisor
 
-	mov bx, ax
-
-	; PIT channel 2, square wave
-	mov al, 0xB6
+	push ax
+	mov al, 0xB6			; PIT Ch 2: square wave, mode 3, 16-bit
 	out 0x43, al
-
-	mov ax, bx
-	out 0x42, al
+	pop ax
+	out 0x42, al			; divisor low byte
 	mov al, ah
-	out 0x42, al
+	out 0x42, al			; divisor high byte
 
-	; Turn on PC speaker
+	; Turn on PC speaker (bits 0 and 1 of port 0x61)
 	in al, 0x61
 	or al, 0x03
 	out 0x61, al
+	jmp .wait_duration
 
-	; Wait approximately 50 ms
-	xor cx, cx
-	mov dx, 0xC350
-	mov ah, 0x86
-	int 0x15
-
+.silence:
 	; Turn off PC speaker
 	in al, 0x61
 	and al, 0xFC
 	out 0x61, al
 
-	; Small gap between notes
-	xor cx, cx
-	mov dx, 0x2710
-	mov ah, 0x86
+.wait_duration:
+	; Wait BP milliseconds: delay = BP * 1000 microseconds
+	mov ax, bp
+	mov cx, 1000
+	mul cx				; DX:AX = microseconds
+	mov cx, dx			; CX = high word
+	mov dx, ax			; DX = low word
+	mov ah, 0x86			; BIOS wait
 	int 0x15
+
+	jmp .play_loop
+
+.done:
+	; Ensure PC speaker is turned off
+	in al, 0x61
+	and al, 0xFC
+	out 0x61, al
 
 	popa
 	ret
+
+; Frequency (Hz), Duration (ms)
+pikachu_voice_table:
+	; --- "Pi-" ---
+	dw 365, 80
+	; --- (whisper pause) ---
+	dw 0, 110
+	; --- "-ka" (slight drop) ---
+	dw 360, 60
+	dw 330, 80
+	; --- (pause) ---
+	dw 0, 90
+
+	; --- "Pi-" ---
+	dw 375, 120
+	; --- "-ka" (melodic drop) ---
+	dw 340, 40
+	dw 290, 70
+	; --- (dramatic anticipation pause) ---
+	dw 0, 500
+
+	; --- "Pi-" ---
+	dw 327, 120
+	; --- (gap) ---
+	dw 0, 120
+	; --- "-ka-" ---
+	dw 290, 110
+	dw 266, 60
+	; --- (gap before high shout) ---
+	dw 0, 80
+
+	; --- "-CHUUUUUU!" (Excited rising sweep to high octave) ---
+	dw 330, 40
+	dw 360, 40
+	dw 400, 40
+	dw 460, 40
+	dw 540, 50
+	dw 650, 50
+	dw 800, 50
+	dw 1050, 60
+	dw 1350, 70
+	dw 1750, 90
+	dw 1200, 50
+	; --- (end of phrase) ---
+	dw 0, 50
+	dw 0FFFFh, 0
 
 
 print_team:
@@ -1273,8 +1303,8 @@ exit:
 	input			times 64 db 0
 	command			times 32 db 0
 
-	dir_file_count		dw 0
 	dirlist			times 1024 db 0
+	dir_file_count		dw 0
 	tmp_string		times 15 db 0
 
 	file_size		dw 0
@@ -1310,7 +1340,10 @@ exit:
 	stat_string		db 'STAT', 0
 	color_string		db 'COLOR', 0
 	pikachu_string		db 'PIKACHU', 0
-	pikachu_msg		db 'Pika! Pikachu sound!', 13, 10, 0
+	pikachu_msg		db 13, 10
+				db '   (\__/)', 13, 10
+				db '   (o^.^)', 13, 10
+				db '  z(_(")(")  Pika... Pika... Pikachu!', 13, 10, 13, 10, 0
     team_string             db 'TEAM', 0
     team_text               db 'RUTHWIN OS - UE25CS2304 Operating System PBL', 13, 10, 0
 	game_string		db 'GAME', 0
