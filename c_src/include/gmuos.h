@@ -2,14 +2,11 @@
  * GMU OS - small C interface for the MikeOS 4.7.0 execution environment
  *
  * GMU modifications: 2026, GM University, Davanagere.
- * Base OS: MikeOS 4.7.0 (Copyright 2006-2022 MikeOS Developers).
- * The original MikeOS license is retained in doc/LICENSE.TXT.
+ * Base OS: MikeOS 4.7.0.
  *
- * Why there is a tiny amount of inline assembly here:
- * MikeOS exposes kernel services at fixed 16-bit offsets. C code can use
- * those services, but a few machine instructions are required to place
- * arguments in the exact registers expected by the original ABI.
- * Student-facing applications can otherwise remain in C.
+ * Week 6:
+ * Extend the C interface with existing MikeOS API services for
+ * API version, current time and current date.
  */
 #ifndef GMUOS_H
 #define GMUOS_H
@@ -23,20 +20,21 @@ typedef unsigned int   gmu_u32;
 #define GMU_OS_CLEAR_SCREEN   0x0009u
 #define GMU_OS_PRINT_NEWLINE  0x000Fu
 #define GMU_OS_WAIT_FOR_KEY   0x0012u
-#define GMU_OS_GET_API_VER    0x0057u
 #define GMU_OS_GET_TIME_STR   0x0054u
+#define GMU_OS_GET_API_VER    0x0057u
 #define GMU_OS_GET_DATE_STR   0x005Du
 
-/* Convert a linked C pointer (programs are linked at 0x8000) to the
- * 16-bit offset used inside the common MikeOS/GMU OS segment. */
+/* Convert a linked C pointer to its 16-bit program offset. */
 static inline gmu_u16 gmu_offset(const void *p)
 {
     return (gmu_u16)((gmu_u32)p & 0xFFFFu);
 }
 
+/* C wrapper -> API 0x0003 -> os_print_string */
 static inline void gmu_print(const char *text)
 {
     gmu_u16 off = gmu_offset(text);
+
     __asm__ volatile (
         "movw %0, %%si\n\t"
         "movw $0x0003, %%bx\n\t"
@@ -47,27 +45,95 @@ static inline void gmu_print(const char *text)
     );
 }
 
+/* C wrapper -> API 0x000F -> os_print_newline */
 static inline void gmu_newline(void)
 {
     __asm__ volatile (
         "movw $0x000f, %%bx\n\t"
         "callw *%%bx"
-        : : : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+        :
+        :
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
     );
 }
 
+/* C wrapper -> API 0x0009 -> os_clear_screen */
 static inline void gmu_clear(void)
 {
     __asm__ volatile (
         "movw $0x0009, %%bx\n\t"
         "callw *%%bx"
-        : : : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+        :
+        :
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
     );
 }
 
+/*
+ * C wrapper -> API 0x0054 -> os_get_time_string
+ *
+ * The OS expects BX = destination buffer.
+ * Example format: HH:MM
+ */
+static inline void gmu_get_time_string(char *buffer)
+{
+    gmu_u16 off = gmu_offset(buffer);
+
+    __asm__ volatile (
+        "movw %0, %%bx\n\t"
+        "movw $0x0054, %%dx\n\t"
+        "callw *%%dx"
+        :
+        : "rm" (off)
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+/*
+ * C wrapper -> API 0x0057 -> os_get_api_version
+ *
+ * The OS returns the API version in AL.
+ */
+static inline gmu_u8 gmu_get_api_version(void)
+{
+    gmu_u16 ax;
+
+    __asm__ volatile (
+        "movw $0x0057, %%bx\n\t"
+        "callw *%%bx"
+        : "=a" (ax)
+        :
+        : "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+
+    return (gmu_u8)(ax & 0x00FFu);
+}
+
+/*
+ * C wrapper -> API 0x005D -> os_get_date_string
+ *
+ * The OS expects BX = destination buffer.
+ * Example format: MM/DD/YYYY
+ */
+static inline void gmu_get_date_string(char *buffer)
+{
+    gmu_u16 off = gmu_offset(buffer);
+
+    __asm__ volatile (
+        "movw %0, %%bx\n\t"
+        "movw $0x005d, %%dx\n\t"
+        "callw *%%dx"
+        :
+        : "rm" (off)
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+/* C wrapper -> API 0x0012 -> os_wait_for_key */
 static inline gmu_u16 gmu_wait_key(void)
 {
     gmu_u16 key;
+
     __asm__ volatile (
         "movw $0x0012, %%bx\n\t"
         "callw *%%bx"
@@ -75,14 +141,13 @@ static inline gmu_u16 gmu_wait_key(void)
         :
         : "bx", "cx", "dx", "si", "di", "cc", "memory"
     );
+
     return key;
 }
 
-/* C program entry helper.
- * MikeOS loads .BIN programs at offset 0x8000 and invokes them with a
- * 16-bit CALL. GCC -m16 generated C functions use a 32-bit stack model,
- * so this small naked entry stub initializes ESP, calls C main with a
- * 32-bit call, and returns to the OS with a 16-bit RET.
+/*
+ * C program entry helper.
+ * Programs are loaded at offset 0x8000.
  */
 #define GMU_C_ENTRY(main_function) \
     __attribute__((naked, section(".text.start"), used)) \
