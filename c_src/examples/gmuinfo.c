@@ -13,18 +13,62 @@
  * gmu_get_date_string()  -> 0x005D
  */
 
-static void print_number(gmu_u8 value)
+static void print_number(gmu_u16 value)
 {
-    char tens;
-    char ones;
+    char digits[6];
+    gmu_u8 length = 0;
 
-    tens = (char)('0' + (value / 10));
-    ones = (char)('0' + (value % 10));
+    do {
+        digits[length++] = (char)('0' + (value % 10));
+        value = (gmu_u16)(value / 10);
+    } while (value != 0 && length < 5);
 
-    if (value >= 10)
-        gmu_print((char[2]){tens, '\0'});
+    digits[length] = '\0';
+    for (gmu_u8 i = 0; i < length / 2; i++) {
+        char tmp = digits[i];
+        digits[i] = digits[length - 1 - i];
+        digits[length - 1 - i] = tmp;
+    }
+    gmu_print(digits);
+}
 
-    gmu_print((char[2]){ones, '\0'});
+/* Print the comma-separated 8.3 names returned by os_get_file_list. */
+static void print_file_list(const char *list, gmu_u16 *count)
+{
+    char name[13];
+    gmu_u8 name_length = 0;
+    gmu_u8 columns = 0;
+
+    *count = 0;
+
+    while (*list != '\0') {
+        if (*list == ',') {
+            name[name_length] = '\0';
+            gmu_print("  ");
+            gmu_print(name);
+            ++(*count);
+            ++columns;
+            if (columns == 4) {
+                gmu_newline();
+                columns = 0;
+            }
+            name_length = 0;
+        } else if (name_length < 12) {
+            name[name_length++] = *list;
+        }
+        ++list;
+    }
+
+    if (name_length != 0) {
+        name[name_length] = '\0';
+        gmu_print("  ");
+        gmu_print(name);
+        ++(*count);
+        ++columns;
+    }
+
+    if (columns != 0)
+        gmu_newline();
 }
 
 __attribute__((used, noinline))
@@ -32,7 +76,10 @@ void gmu_main(void)
 {
     char time_text[8];
     char date_text[16];
+    static char file_list[1024];
     gmu_u8 api_version;
+    gmu_u8 file_list_error;
+    gmu_u16 file_count;
 
     gmu_clear();
 
@@ -90,6 +137,44 @@ void gmu_main(void)
     gmu_print("read successfully from C.");
     gmu_newline();
 
+    gmu_print("Press any key for Week 8 API demo...");
+    gmu_newline();
+    (void)gmu_wait_key();
+
+    gmu_clear();
+    gmu_print("========================================");
+    gmu_newline();
+    gmu_print("       RUTHWIN OS - WEEK 8 C API");
+    gmu_newline();
+    gmu_print("========================================");
+    gmu_newline();
+    gmu_print("C wrapper: gmu_get_file_list()");
+    gmu_newline();
+    gmu_print("OS service: os_get_file_list (0x0042)");
+    gmu_newline();
+    gmu_print("Directory entries from the kernel:");
+    gmu_newline();
+
+    file_list_error = gmu_get_file_list(file_list);
+    if (file_list_error != 0) {
+        gmu_print("ERROR: kernel could not read directory.");
+        gmu_newline();
+    } else {
+        if (file_list[0] == '\0') {
+            gmu_print("(No files found)");
+            gmu_newline();
+            file_count = 0;
+        } else {
+            print_file_list(file_list, &file_count);
+        }
+
+        gmu_print("File count: ");
+        print_number(file_count);
+        gmu_newline();
+    }
+
+    gmu_print("API 0x0042 returned the disk file list to C.");
+    gmu_newline();
     gmu_print("Press any key to return...");
     gmu_newline();
 

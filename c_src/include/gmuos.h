@@ -23,6 +23,7 @@ typedef unsigned int   gmu_u32;
 #define GMU_OS_GET_TIME_STR   0x0054u
 #define GMU_OS_GET_API_VER    0x0057u
 #define GMU_OS_GET_DATE_STR   0x005Du
+#define GMU_OS_GET_FILE_LIST  0x0042u
 
 /* Convert a linked C pointer to its 16-bit program offset. */
 static inline gmu_u16 gmu_offset(const void *p)
@@ -129,6 +130,34 @@ static inline void gmu_get_date_string(char *buffer)
     );
 }
 
+/*
+ * C wrapper -> API 0x0042 -> os_get_file_list
+ *
+ * Input: AX = 16-bit offset of a destination buffer in the program segment.
+ * MikeOS 4.7.0 writes a comma-separated list of 8.3 filenames and internally
+ * initializes/uses a 1024-byte buffer; callers must provide at least 1024 bytes.
+ * Carry flag is set on a disk-directory read error. Returns 0 on success,
+ * nonzero on error. This wrapper exposes the existing kernel service; it
+ * does not add or change the kernel vector table.
+ */
+static inline gmu_u8 gmu_get_file_list(char *buffer)
+{
+    gmu_u16 offset = gmu_offset(buffer);
+    gmu_u16 ax_value = offset;
+    gmu_u8 error;
+
+    __asm__ volatile (
+        "movw $0x0042, %%bx\n\t"
+        "callw *%%bx\n\t"
+        "setc %1"
+        : "+a" (ax_value), "=m" (error)
+        :
+        : "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+
+    return error;
+}
+
 /* C wrapper -> API 0x0012 -> os_wait_for_key */
 static inline gmu_u16 gmu_wait_key(void)
 {
@@ -153,8 +182,14 @@ static inline gmu_u16 gmu_wait_key(void)
     __attribute__((naked, section(".text.start"), used)) \
     void _start(void) { \
         __asm__ volatile ( \
+            "movw %ss, %cx\n\t" \
+            "movw %sp, %dx\n\t" \
+            "movw %ds, %ax\n\t" \
+            "movw %ax, %ss\n\t" \
             "movl $0x0000fff0, %esp\n\t" \
             "calll " #main_function "\n\t" \
+            "movw %cx, %ss\n\t" \
+            "movw %dx, %sp\n\t" \
             "retw\n\t" \
         ); \
     }
