@@ -104,6 +104,13 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near size_file
 
+	mov di, pikachu_string		; 'PIKACHU' entered?
+	call os_string_compare
+	jc near play_pikachu_command
+
+    mov di, team_string             ; 'TEAM' entered?
+    call os_string_compare
+    jc near print_team
 	mov di, list_string		; 'LS' entered?
 	call os_string_compare
 	jc dir_list
@@ -247,6 +254,106 @@ print_help:
 
 
 ; ------------------------------------------------------------------
+
+play_pikachu_command:
+	mov si, pikachu_msg
+	call os_print_string
+	call play_pikachu
+	jmp get_cmd
+
+
+; ---------------------------------------------------------------------
+; PIKACHU sound - short PC speaker melody
+;
+; Uses PIT channel 2 and the PC speaker.
+; This is an original short electronic melody inspired by a Pikachu-like
+; game sound, not a recording of Pikachu's voice.
+;
+play_pikachu:
+	mov ax, 1568                  ; G6
+	call speaker_tone
+
+	mov ax, 1760                  ; A6
+	call speaker_tone
+
+	mov ax, 2093                  ; C7
+	call speaker_tone
+
+	mov ax, 1760                  ; A6
+	call speaker_tone
+
+	mov ax, 2637                  ; E7
+	call speaker_tone
+
+	mov ax, 2093                  ; C7
+	call speaker_tone
+
+	mov ax, 1760                  ; A6
+	call speaker_tone
+
+	mov ax, 1568                  ; G6
+	call speaker_tone
+
+	ret
+
+
+; ---------------------------------------------------------------------
+; speaker_tone -- play one tone for about 50 ms
+; IN: AX = frequency in Hz
+;
+speaker_tone:
+	pusha
+
+	mov bx, ax
+
+	; PIT clock = approximately 1,193,180 Hz
+	; DX:AX = 1,193,180 before division
+	mov dx, 0x0012
+	mov ax, 0x34DC
+	div bx
+
+	mov bx, ax
+
+	; PIT channel 2, square wave
+	mov al, 0xB6
+	out 0x43, al
+
+	mov ax, bx
+	out 0x42, al
+	mov al, ah
+	out 0x42, al
+
+	; Turn on PC speaker
+	in al, 0x61
+	or al, 0x03
+	out 0x61, al
+
+	; Wait approximately 50 ms
+	xor cx, cx
+	mov dx, 0xC350
+	mov ah, 0x86
+	int 0x15
+
+	; Turn off PC speaker
+	in al, 0x61
+	and al, 0xFC
+	out 0x61, al
+
+	; Small gap between notes
+	xor cx, cx
+	mov dx, 0x2710
+	mov ah, 0x86
+	int 0x15
+
+	popa
+	ret
+
+
+print_team:
+    mov si, team_text
+    call os_print_string
+    call os_print_newline
+    jmp get_cmd
 
 clear_screen:
 	call os_clear_screen
@@ -954,8 +1061,7 @@ exit:
 	pcx_extension		db '.PCX', 0
 
 	prompt                  db 'RUTHWIN> ', 0
-
-	    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR/LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | EXIT=quit', 13, 10, 0
+    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR/LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | EXIT=quit', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
@@ -977,6 +1083,10 @@ exit:
 	ren_string		db 'REN', 0
 	copy_string		db 'COPY', 0
 	size_string		db 'SIZE', 0
+	pikachu_string		db 'PIKACHU', 0
+	pikachu_msg		db 'Pika! Pikachu sound!', 13, 10, 0
+    team_string             db 'TEAM', 0
+    team_text               db 'RUTHWIN OS - UE25CS2304 Operating System PBL', 13, 10, 0
 	list_string		db 'LS', 0
 
 	kern_file_string	db 'KERNEL', 0
