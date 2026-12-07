@@ -284,8 +284,8 @@ def resolve_media_urls(url):
     return None, None
 
 
-def stream_ffmpeg(sock, url):
-    """Use yt-dlp + ffmpeg to stream 320x200 RGB24 + 4kHz mono U8 PCM."""
+def stream_ffmpeg(sock, url, want_audio=False):
+    """Use yt-dlp + ffmpeg to stream 320x200 RGB24 (and optional 4kHz U8 audio)."""
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         return False
@@ -302,13 +302,15 @@ def stream_ffmpeg(sock, url):
         "-vf", f"scale=160:100,scale={WIDTH}:{HEIGHT}:flags=neighbor,fps={FPS}",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"
     ]
-    a_cmd = [
-        ffmpeg, "-loglevel", "error", "-i", (a_url or v_url),
-        "-vn", "-ac", "1", "-ar", str(AUDIO_RATE),
-        "-f", "u8", "-"
-    ]
     v_proc = subprocess.Popen(v_cmd, stdout=subprocess.PIPE)
-    a_proc = subprocess.Popen(a_cmd, stdout=subprocess.PIPE)
+    a_proc = None
+    if want_audio:
+        a_cmd = [
+            ffmpeg, "-loglevel", "error", "-i", (a_url or v_url),
+            "-vn", "-ac", "1", "-ar", str(AUDIO_RATE),
+            "-f", "u8", "-"
+        ]
+        a_proc = subprocess.Popen(a_cmd, stdout=subprocess.PIPE)
 
     frame_bytes = WIDTH * HEIGHT * 3
     audio_chunk = AUDIO_RATE // FPS
@@ -334,19 +336,21 @@ def stream_ffmpeg(sock, url):
             if len(raw_v) < frame_bytes:
                 sock.sendall(make_packet(PKT_EOS))
                 break
-            raw_a = a_proc.stdout.read(audio_chunk)
-            if len(raw_a) < audio_chunk:
-                raw_a = raw_a + bytes([128] * (audio_chunk - len(raw_a)))
 
             rgb = np.frombuffer(raw_v, dtype=np.uint8).reshape((HEIGHT, WIDTH, 3))
             idx = rgb_to_vga_indices(rgb)
             rle = encode_safe_rle(idx)
             sock.sendall(make_packet(PKT_FRAME_RLE, rle))
-            sock.sendall(make_packet(PKT_AUDIO_U8, raw_a))
+            if a_proc is not None:
+                raw_a = a_proc.stdout.read(audio_chunk)
+                if len(raw_a) < audio_chunk:
+                    raw_a = raw_a + bytes([128] * (audio_chunk - len(raw_a)))
+                sock.sendall(make_packet(PKT_AUDIO_U8, raw_a))
             time.sleep(1.0 / FPS)
     finally:
         v_proc.terminate()
-        a_proc.terminate()
+        if a_proc is not None:
+            a_proc.terminate()
     return True
 
 
@@ -546,6 +550,7 @@ def main():
     parser.add_argument("--file", help="Stream a local video file via OpenCV/ffmpeg")
     parser.add_argument("--port", type=int, default=PORT, help="QEMU COM1 TCP port (default 23456)")
     parser.add_argument("--export-offline", metavar="PATH", help="Export offline YTDEMO.DAT clip and exit")
+    parser.add_argument("--audio", action="store_true", help="Enable COM1 audio stream even when guest starts muted")
     args = parser.parse_args()
 
     if args.export_offline:
@@ -614,10 +619,12 @@ def main():
                 sock.sendall(make_packet(PKT_LIST, list_payload))
             elif ptype == CMD_PLAY:
                 idx = ppayload[0] % len(catalog) if ppayload else 0
+                want_audio = args.audio or (len(ppayload) >= 2 and ppayload[1] > 0)
                 item = catalog[idx]
-                print(f"[BRIDGE] Streaming [{idx+1}] {item['title']} ...")
+                mode_lbl = "audio+video" if want_audio else "video-only/silent"
+                print(f"[BRIDGE] Streaming [{idx+1}] {item['title']} ({mode_lbl}) ...")
                 if "url" in item and has_ytdlp and has_ffmpeg:
-                    stream_ffmpeg(sock, item["url"])
+                    stream_ffmpeg(sock, item["url"], want_audio=want_audio)
                 elif "file" in item:
                     stream_local_cv2(sock, item["file"])
                 else:

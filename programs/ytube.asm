@@ -506,6 +506,8 @@ play_live_stream:
 	mov byte [is_paused], 0
 	mov al, [sel_idx]
 	mov [play_idx_byte], al
+	mov al, [volume]
+	mov [play_vol_byte], al
 
 	; Show "Connecting..." banner
 	call clear_backbuffer
@@ -518,7 +520,7 @@ play_live_stream:
 
 	mov al, CMD_PLAY
 	mov si, play_idx_byte
-	mov cx, 1
+	mov cx, 2
 	call send_yt_packet
 
 	; Wait up to ~6s for initial PKT_PALETTE while yt-dlp resolves stream URL
@@ -548,6 +550,10 @@ play_live_stream:
 	je .vol_up
 	cmp al, '-'
 	je .vol_down
+	cmp al, 'm'
+	je .toggle_mute
+	cmp al, 'M'
+	je .toggle_mute
 	jmp .read_pkt
 
 .toggle_pause:
@@ -587,6 +593,16 @@ play_live_stream:
 	call draw_play_hud
 	call blit_backbuffer
 	jmp .read_pkt
+
+.toggle_mute:
+	cmp byte [volume], 0
+	jne .mute_now
+	mov byte [volume], 3
+	jmp .vol_hud
+.mute_now:
+	mov byte [volume], 0
+	call os_speaker_off
+	jmp .vol_hud
 
 .read_pkt:
 	cmp byte [is_paused], 1
@@ -1309,14 +1325,20 @@ draw_play_hud:
 	mov dx, 188
 	call draw_text_320
 
-	; Volume digit
+	; Volume / Mute status
+	cmp byte [volume], 0
+	je .hud_mute
 	mov al, [volume]
 	add al, '0'
 	mov [hud_vol_txt + 4], al
+	mov si, hud_vol_txt
+	jmp .draw_v
+.hud_mute:
+	mov si, hud_mute_txt
+.draw_v:
 	mov cx, 80
 	mov dx, 188
 	mov bl, COL_WHITE
-	mov si, hud_vol_txt
 	call draw_text_320
 	ret
 
@@ -1434,8 +1456,9 @@ has_sb16	db 0
 vid_count	db 5
 sel_idx		db 0
 is_paused	db 0
-volume		db 3
+volume		db 0
 play_idx_byte	db 0
+play_vol_byte	db 0
 ctrl_byte	db 0
 
 rx_timeout	dw 18
@@ -1467,7 +1490,8 @@ search_buf	times 32 db 0
 
 hud_playing	db 'PLAYING', 0
 hud_paused	db 'PAUSED ', 0
-hud_vol_txt	db 'VOL:3/4  [SPC] [+/-] [Q]Back', 0
+hud_vol_txt	db 'VOL:3/4  [SPC] [M]Snd [Q]Back', 0
+hud_mute_txt	db 'SILENT   [SPC] [M]Snd [Q]Back', 0
 
 msg_connecting	db 'Connecting to YTUBE bridge...', 0
 msg_no_bridge	db 'Host bridge not connected on COM1!', 0

@@ -27,7 +27,7 @@ Every packet uses a 6-byte wrapper around a variable-length payload:
 | :---: | :--- | :--- | :--- |
 | `0x01` | `CMD_LIST` | Guest -> Host | Optional ASCII search query (`0` bytes = default catalog/query) |
 | `0x02` | `PKT_LIST` | Host -> Guest | `count` (1B, max 5), followed by `count` entries: `[title_len(1B), title..., dur_len(1B), dur...]` |
-| `0x03` | `CMD_PLAY` | Guest -> Host | `index` (1B, `0..4`) selecting video from catalog |
+| `0x03` | `CMD_PLAY` | Guest -> Host | `index` (1B, `0..4`) + optional `volume` (1B, `0` = silent video-only, `>0` = send audio) |
 | `0x04` | `PKT_PALETTE` | Host -> Guest | `768` bytes: 256 VGA DAC triplets `(R, G, B)` scaled `0..63` |
 | `0x05` | `PKT_FRAME_RLE` | Host -> Guest | Pairs `[run_len(1B), color_idx(1B)]` (`run_len = 1..255`), expanding to `64,000` bytes (`320x200`) |
 | `0x06` | `PKT_AUDIO_U8` | Host -> Guest | Mono 8-bit unsigned PCM audio samples (`0..255`, center `128`) for current frame interval |
