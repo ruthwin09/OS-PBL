@@ -294,6 +294,20 @@ print_help:
 ; ------------------------------------------------------------------
 
 play_pikachu_command:
+	mov ax, pikachu_file_string
+	mov bx, 0
+	mov cx, 32768
+	call os_load_file
+	jc .fallback
+
+	mov ax, 0
+	mov bx, 0
+	mov cx, 0
+	mov dx, 0
+	call 32768
+	jmp get_cmd
+
+.fallback:
 	mov si, pikachu_msg
 	call os_print_string
 	call play_pikachu
@@ -1340,6 +1354,7 @@ exit:
 	stat_string		db 'STAT', 0
 	color_string		db 'COLOR', 0
 	pikachu_string		db 'PIKACHU', 0
+	pikachu_file_string	db 'PIKACHU.BIN', 0
 	pikachu_msg		db 13, 10
 				db '   (\__/)', 13, 10
 				db '   (o^.^)', 13, 10

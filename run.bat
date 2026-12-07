@@ -6,5 +6,5 @@ if not exist "%QEMU%" (
     exit /b 1
 )
 
-echo Starting RUTHWIN OS in QEMU (with DirectSound PC Speaker & COM1 Serial Port enabled)...
-"%QEMU%" -fda disk_images\gmuos.week9-10-complete.flp -audiodev dsound,id=snd -machine pcspk-audiodev=snd -serial tcp:127.0.0.1:23456,server,nowait -boot a
+echo Starting RUTHWIN OS in QEMU (Sound Blaster 16 + PC Speaker + COM1 Serial enabled)...
+"%QEMU%" -fda disk_images\gmuos.week9-10-complete.flp -audiodev dsound,id=snd -device sb16,audiodev=snd -machine pcspk-audiodev=snd -serial tcp:127.0.0.1:23456,server,nowait -boot a
