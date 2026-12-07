@@ -131,6 +131,14 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near launch_game
 
+	mov di, ytube_string		; 'YTUBE' entered?
+	call os_string_compare
+	jc near launch_ytube
+
+	mov di, lab_string		; 'LAB' entered?
+	call os_string_compare
+	jc near launch_lab
+
 
 	; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
@@ -151,6 +159,10 @@ get_cmd:				; Main processing loop
 	sub si, 4
 
 	mov di, bin_extension		; Is there a .BIN extension?
+	call os_string_compare
+	jc bin_file
+
+	mov di, app_extension		; Or is there a .APP extension?
 	call os_string_compare
 	jc bin_file
 
@@ -224,6 +236,29 @@ no_extension:
 	mov bx, 0
 	mov cx, 32768
 	call os_load_file
+	jc try_app_ext
+
+	jmp execute_bin
+
+
+try_app_ext:
+	mov ax, command
+	call os_string_length
+
+	mov si, command
+	add si, ax
+	sub si, 4
+
+	mov byte [si], '.'
+	mov byte [si+1], 'A'
+	mov byte [si+2], 'P'
+	mov byte [si+3], 'P'
+	mov byte [si+4], 0
+
+	mov ax, command
+	mov bx, 0
+	mov cx, 32768
+	call os_load_file
 	jc try_bas_ext
 
 	jmp execute_bin
@@ -258,6 +293,36 @@ no_kernel_allowed:
 	mov si, kern_warn_msg
 	call os_print_string
 
+	jmp get_cmd
+
+
+; ------------------------------------------------------------------
+
+launch_ytube:
+	mov ax, ytube_file_string
+	jmp launch_ext_with_params
+
+launch_lab:
+	mov ax, lab_file_string
+
+launch_ext_with_params:
+	mov bx, 0
+	mov cx, 32768
+	call os_load_file
+	jc .not_found
+
+	mov ax, 0
+	mov bx, 0
+	mov cx, 0
+	mov dx, 0
+	mov word si, [param_list]
+	mov di, 0
+	call 32768
+	jmp get_cmd
+
+.not_found:
+	mov si, notfound_msg
+	call os_print_string
 	jmp get_cmd
 
 
@@ -1325,11 +1390,12 @@ exit:
 	param_list		dw 0
 
 	bin_extension		db '.BIN', 0
+	app_extension		db '.APP', 0
 	bas_extension		db '.BAS', 0
 	pcx_extension		db '.PCX', 0
 
 	prompt                  db 'RUTHWIN> ', 0
-    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR=details | LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | STAT=fileinfo | COLOR=palette | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | SHUTTLE=game | CAMERA=webcam | EXIT=quit', 13, 10, 0
+    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR=details | LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | STAT=fileinfo | COLOR=palette | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | SHUTTLE=game | CAMERA=webcam | YTUBE=video | LAB=cmdlab | EXIT=quit', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
@@ -1364,6 +1430,10 @@ exit:
 	game_string		db 'GAME', 0
 	shuttle_string		db 'SHUTTLE', 0
 	shuttle_file_string	db 'SHUTTLE.BIN', 0
+	ytube_string		db 'YTUBE', 0
+	ytube_file_string	db 'YTUBE.APP', 0
+	lab_string		db 'LAB', 0
+	lab_file_string		db 'LAB.BIN', 0
 	list_string		db 'LS', 0
 
 	kern_file_string	db 'KERNEL', 0

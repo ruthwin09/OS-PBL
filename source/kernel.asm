@@ -195,13 +195,71 @@ option_screen:
 	mov dx, 1			; We want a two-option dialog box (OK or Cancel)
 	call os_dialog_box
 
-	cmp ax, 1			; If OK (option 0) chosen, start app selector
-	jne near app_selector
+	cmp ax, 1			; If OK (option 0) chosen, open main menu
+	jne near main_launcher
 
 	call os_clear_screen		; Otherwise clean screen and start the CLI
 	call os_command_line
 
 	jmp option_screen		; Offer menu/CLI choice after CLI has exited
+
+
+main_launcher:
+	mov ax, os_init_msg
+	mov bx, os_version_msg
+	mov cx, 10011111b
+	call os_draw_background
+
+	mov ax, launcher_items
+	mov bx, launcher_hdr1
+	mov cx, launcher_hdr2
+	call os_list_dialog
+	jc option_screen
+
+	cmp ax, 1
+	je app_selector
+	cmp ax, 2
+	je .launch_cli
+	cmp ax, 3
+	je .launch_lab
+	cmp ax, 4
+	je .launch_ytube
+	jmp main_launcher
+
+.launch_cli:
+	call os_clear_screen
+	call os_command_line
+	jmp main_launcher
+
+.launch_lab:
+	mov ax, lab_bin_name
+	jmp .run_named_app
+
+.launch_ytube:
+	mov ax, ytube_app_name
+
+.run_named_app:
+	mov cx, 32768
+	call os_load_file
+	jc .app_missing
+	call os_clear_screen
+	xor ax, ax
+	xor bx, bx
+	xor cx, cx
+	xor dx, dx
+	xor si, si
+	xor di, di
+	call 32768
+	call os_clear_screen
+	jmp main_launcher
+
+.app_missing:
+	mov ax, app_missing_1
+	mov bx, app_missing_2
+	mov cx, 0
+	mov dx, 0
+	call os_dialog_box
+	jmp main_launcher
 
 
 	; Data for the above code...
@@ -212,6 +270,14 @@ option_screen:
 	dialog_string_1		db 'Thanks for trying out RUTHWIN OS!', 0
 	dialog_string_2		db 'Please select an interface: OK for the', 0
 	dialog_string_3		db 'program menu, Cancel for command line.', 0
+
+	launcher_items		db 'Programs & Files,Command Line (RUTHWIN>),COMMAND LAB (Weeks 1-10),YTUBE Video Player', 0
+	launcher_hdr1		db 'RUTHWIN OS Main Menu - Select a mode:', 0
+	launcher_hdr2		db 'Use arrow keys + Enter, or Esc to go back.', 0
+	lab_bin_name		db 'LAB.BIN', 0
+	ytube_app_name		db 'YTUBE.APP', 0
+	app_missing_1		db 'Selected application was not found on disk!', 0
+	app_missing_2		db 'Rebuild floppy image and try again.', 0
 
 
 
@@ -225,7 +291,7 @@ app_selector:
 					; the resulting string location in AX
 					; (other registers are undetermined)
 
-	jc option_screen		; Return to the CLI/menu choice screen if Esc pressed
+	jc main_launcher		; Return to Main Menu if Esc pressed
 
 	mov si, ax			; Did the user try to run 'KERNEL.BIN'?
 	mov di, kern_file_name
@@ -234,7 +300,7 @@ app_selector:
 
 
 	; Next, we need to check that the program we're attempting to run is
-	; valid -- in other words, that it has a .BIN extension
+	; valid -- in other words, that it has a .BIN or .APP extension
 
 	push si				; Save filename temporarily
 
@@ -249,10 +315,19 @@ app_selector:
 	dec si
 	dec si				; ...and now to start of extension!
 
+	push si
 	mov di, bin_ext
 	mov cx, 3
 	rep cmpsb			; Are final 3 chars 'BIN'?
+	pop si
+	je .is_exec_bin
+
+	mov di, app_ext
+	mov cx, 3
+	rep cmpsb			; Or are final 3 chars 'APP'?
 	jne not_bin_extension		; If not, it might be a '.BAS'
+
+.is_exec_bin:
 
 	pop si				; Restore filename
 
@@ -356,6 +431,7 @@ not_bas_extension:
 	autorun_bas_file_name	db 'AUTORUN.BAS', 0
 
 	bin_ext			db 'BIN'
+	app_ext			db 'APP'
 	bas_ext			db 'BAS'
 
 	kerndlg_string_1	db 'Cannot load and execute GMU OS kernel!', 0
