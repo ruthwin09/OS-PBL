@@ -605,8 +605,17 @@ recv_yt_packet:
 	xor di, di
 	jcxz .chk
 .pay:
+	mov dx, COM1_LSR
+	in al, dx
+	test al, 1
+	jz .pay_slow
+	mov dx, COM1_DATA
+	in al, dx
+	jmp .pay_store
+.pay_slow:
 	call rx_byte_timed
 	jc .to
+.pay_store:
 	mov [es:di], al
 	inc di
 	xor bl, al
@@ -746,8 +755,14 @@ decode_rle_viewport:
 	push cx
 	mov cl, al
 	xor ch, ch
+	cmp bl, 235		; DELTA_SKIP unchanged pixels
+	je .skip_run
 	mov al, bl
 	rep stosb
+	jmp .next_run
+.skip_run:
+	add di, cx
+.next_run:
 	pop cx
 	dec cx
 	jnz .pair

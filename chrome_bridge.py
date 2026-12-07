@@ -2,9 +2,9 @@
 """
 RUTHWIN OS - Real Internet Chrome Browser Bridge (chrome_bridge.py)
 Runs real headless Google Chrome / Edge on the host via DevTools Protocol (CDP),
-renders live websites, converts 960x504 viewport frames into 320x168 256-color
-VGA RLE packets, and forwards keyboard/URL/click/scroll inputs from CHROME.APP
-over QEMU COM1 serial (or directly shares the unified bridge on port 23456).
+renders live websites at 640x336 (crisp 2:1 scale -> 320x168 VGA Mode 13h),
+uses perceptual 6x7x5 RGB + 25 pure-gray palette with 4x4 Bayer dithering and
+delta RLE compression (`235` skip token) for fast, high-clarity browsing.
 """
 
 import argparse
@@ -40,31 +40,71 @@ CMD_BROWSER_TYPE = 0x13
 
 VIEW_W = 320
 VIEW_H = 168
-CHROME_W = 960
-CHROME_H = 504
+CHROME_W = 640
+CHROME_H = 336
+DELTA_SKIP = 235  # Sentinel color index meaning "skip run_len unchanged pixels"
 
 
 def build_vga_palette():
+    """235 perceptual colors: 6x7x5 RGB cube (0..209) + 25 pure grays (210..234)."""
     pal_8bit = []
     for r in range(6):
-        for g in range(6):
-            for b in range(6):
-                pal_8bit.append((r * 51, g * 51, b * 51))
-    for i in range(40):
-        v = int(i * 255 / 39)
+        rv = int(round(r * 255 / 5))
+        for g in range(7):
+            gv = int(round(g * 255 / 6))
+            for b in range(5):
+                bv = int(round(b * 255 / 4))
+                pal_8bit.append((rv, gv, bv))
+    for i in range(25):
+        v = int(round(i * 255 / 24))
         pal_8bit.append((v, v, v))
+    while len(pal_8bit) < 256:
+        pal_8bit.append((0, 0, 0))
     pal_8bit = np.array(pal_8bit, dtype=np.uint8)
     return (pal_8bit >> 2).astype(np.uint8).tobytes()
 
 
 PAL_6BIT_BYTES = build_vga_palette()
 
+# Precomputed 4x4 Bayer ordered dithering pattern for 320x200 video frames
+_BAYER_4X4 = (
+    np.array([
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5],
+    ], dtype=np.int16) - 8
+) * 2
+_BAYER_FULL = np.tile(_BAYER_4X4, (50, 80))[:, :, None]
 
-def rgb_to_vga_indices(rgb_frame):
-    r_idx = (rgb_frame[:, :, 0].astype(np.uint16) * 5 + 127) // 255
-    g_idx = (rgb_frame[:, :, 1].astype(np.uint16) * 5 + 127) // 255
-    b_idx = (rgb_frame[:, :, 2].astype(np.uint16) * 5 + 127) // 255
-    return (r_idx * 36 + g_idx * 6 + b_idx).astype(np.uint8)
+
+def rgb_to_vga_indices(rgb_frame, dither=True):
+    """Vectorized RGB24 -> 6x7x5 + 25 pure-gray VGA indices (0..234)."""
+    if dither:
+        h, w, _ = rgb_frame.shape
+        pat = _BAYER_FULL[:h, :w, :]
+        # Skip dithering on deep blacks & pure whites to keep flat backgrounds solid
+        raw_i16 = rgb_frame.astype(np.int16)
+        mid = (raw_i16.max(axis=2) > 12) & (raw_i16.min(axis=2) < 243)
+        d = raw_i16.copy()
+        d[mid] = np.clip(raw_i16[mid] + pat[mid], 0, 255)
+    else:
+        d = rgb_frame.astype(np.int16)
+
+    r_idx = (d[:, :, 0] * 5 + 127) // 255
+    g_idx = (d[:, :, 1] * 6 + 127) // 255
+    b_idx = (d[:, :, 2] * 4 + 127) // 255
+    idx = (r_idx * 35 + g_idx * 5 + b_idx).astype(np.uint8)
+
+    # Snap near-neutral tones to crisp 25-step grays (prevents text color speckle)
+    mx = rgb_frame.max(axis=2)
+    mn = rgb_frame.min(axis=2)
+    is_gray = (mx - mn) < 16
+    if np.any(is_gray):
+        lum = ((d[:, :, 0] * 3 + d[:, :, 1] * 6 + d[:, :, 2]) // 10)
+        g_step = (lum * 24 + 127) // 255
+        idx[is_gray] = (210 + g_step[is_gray]).astype(np.uint8)
+    return idx
 
 
 def rle_encode(flat_pixels):
@@ -74,8 +114,10 @@ def rle_encode(flat_pixels):
     diff_idx = np.flatnonzero(arr[1:] != arr[:-1]) + 1
     starts = np.concatenate(([0], diff_idx))
     ends = np.concatenate((diff_idx, [len(arr)]))
+    lengths = ends - starts
+    values = arr[starts]
     out = bytearray()
-    for length, val in zip(ends - starts, arr[starts]):
+    for length, val in zip(lengths, values):
         v = int(val)
         n = int(length)
         while n > 255:
@@ -88,11 +130,31 @@ def rle_encode(flat_pixels):
     return bytes(out)
 
 
-def encode_safe_rle(idx_frame):
+def encode_frame_smart(idx_frame, prev_idx=None, rgb_frame=None, prev_rgb=None, target_max=16000):
+    """Encode full or delta frame (using DELTA_SKIP=235) cleanly under COM1 budget."""
+    if prev_idx is not None and prev_idx.shape == idx_frame.shape:
+        if rgb_frame is not None and prev_rgb is not None:
+            diff = np.abs(rgb_frame.astype(np.int16) - prev_rgb.astype(np.int16))
+            unchanged = (diff.max(axis=2) < 10) | (idx_frame == prev_idx)
+        else:
+            unchanged = idx_frame == prev_idx
+        if np.mean(unchanged) > 0.25:
+            delta = idx_frame.copy()
+            delta[unchanged] = DELTA_SKIP
+            d_rle = rle_encode(delta)
+            if len(d_rle) <= 58000:
+                return d_rle
+
     rle = rle_encode(idx_frame)
-    if len(rle) > 58000:
+    if len(rle) > target_max:
+        # Smooth 2x horizontally only when keyframe exceeds fast serial target
         small = np.array(idx_frame, dtype=np.uint8, copy=True)
         small[:, 1::2] = small[:, ::2]
+        rle = rle_encode(small)
+    if len(rle) > 58000:
+        small[:, 1::4] = small[:, ::4]
+        small[:, 2::4] = small[:, ::4]
+        small[:, 3::4] = small[:, ::4]
         rle = rle_encode(small)
     return rle
 
@@ -192,6 +254,8 @@ class ChromeBridgeSession:
         self.msg_id = 0
         self.palette_sent = False
         self.cdp_port = None
+        self.prev_idx = None
+        self.prev_rgb = None
 
     def ensure_started(self):
         if self.ws is not None and self.proc is not None and self.proc.poll() is None:
@@ -227,12 +291,15 @@ class ChromeBridgeSession:
                     if ws_url:
                         break
             except Exception:
-                time.sleep(0.25)
+                time.sleep(0.15)
 
         if not ws_url:
             raise RuntimeError("Timed out waiting for Chrome DevTools JSON endpoint")
         self.ws = ws_client.connect(ws_url, max_size=32 * 1024 * 1024)
         self.cdp("Page.enable")
+        self.cdp("Emulation.setEmulatedMedia", {
+            "features": [{"name": "prefers-color-scheme", "value": "light"}],
+        })
         self.cdp("Emulation.setDeviceMetricsOverride", {
             "width": CHROME_W,
             "height": CHROME_H,
@@ -253,12 +320,26 @@ class ChromeBridgeSession:
                 return msg.get("result", {})
         raise TimeoutError(f"CDP timeout on {method}")
 
+    def wait_ready(self, min_wait=0.25, max_wait=2.5):
+        time.sleep(min_wait)
+        deadline = time.time() + max_wait
+        while time.time() < deadline:
+            res = self.cdp("Runtime.evaluate", {
+                "expression": "document.readyState",
+                "returnByValue": True,
+            })
+            if res.get("result", {}).get("value") in ("interactive", "complete"):
+                break
+            time.sleep(0.12)
+        time.sleep(0.15)
+
     def navigate(self, url_or_query):
         self.ensure_started()
         url = normalize_url_or_search(url_or_query)
         print(f"[CHROME] Navigating: {url}")
+        self.prev_idx = None
         self.cdp("Page.navigate", {"url": url})
-        time.sleep(1.6)
+        self.wait_ready(0.35, 3.0)
         return self.capture_view()
 
     def handle_input(self, action_bytes):
@@ -279,25 +360,27 @@ class ChromeBridgeSession:
                     "button": "left",
                     "clickCount": 1,
                 })
-            time.sleep(1.0)
+            self.wait_ready(0.25, 1.5)
         elif act == "d":
             self.cdp("Input.dispatchMouseEvent", {
                 "type": "mouseWheel", "x": CHROME_W // 2, "y": CHROME_H // 2,
-                "deltaX": 0, "deltaY": 320,
+                "deltaX": 0, "deltaY": 240,
             })
-            time.sleep(0.4)
+            time.sleep(0.2)
         elif act == "u":
             self.cdp("Input.dispatchMouseEvent", {
                 "type": "mouseWheel", "x": CHROME_W // 2, "y": CHROME_H // 2,
-                "deltaX": 0, "deltaY": -320,
+                "deltaX": 0, "deltaY": -240,
             })
-            time.sleep(0.4)
+            time.sleep(0.2)
         elif act == "b":
+            self.prev_idx = None
             self.cdp("Runtime.evaluate", {"expression": "history.back()"})
-            time.sleep(1.0)
+            self.wait_ready(0.3, 1.8)
         elif act == "r":
+            self.prev_idx = None
             self.cdp("Page.reload")
-            time.sleep(1.2)
+            self.wait_ready(0.3, 2.0)
         return self.capture_view()
 
     def handle_type(self, text_bytes):
@@ -314,7 +397,7 @@ class ChromeBridgeSession:
                 "windowsVirtualKeyCode": 13,
                 "nativeVirtualKeyCode": 13,
             })
-        time.sleep(1.3)
+        self.wait_ready(0.4, 2.0)
         return self.capture_view()
 
     def capture_view(self):
@@ -332,8 +415,10 @@ class ChromeBridgeSession:
         img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
         img = img.resize((VIEW_W, VIEW_H), Image.Resampling.LANCZOS)
         rgb = np.asarray(img, dtype=np.uint8)
-        idx = rgb_to_vga_indices(rgb)
-        rle = encode_safe_rle(idx)
+        idx = rgb_to_vga_indices(rgb, dither=False)
+        rle = encode_frame_smart(idx, self.prev_idx, rgb, self.prev_rgb, target_max=28000)
+        self.prev_idx = idx
+        self.prev_rgb = rgb
         return title, cur_url, rle
 
     def send_view_packets(self, sock, title, cur_url, rle):

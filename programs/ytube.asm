@@ -427,8 +427,17 @@ recv_yt_packet:
 	xor di, di
 	jcxz .read_chk
 .rx_pay:
+	mov dx, COM1_LSR
+	in al, dx
+	test al, 1
+	jz .rx_slow
+	mov dx, COM1_DATA
+	in al, dx
+	jmp .rx_store
+.rx_slow:
 	call rx_byte_timed
 	jc .fail_to
+.rx_store:
 	mov [es:di], al
 	inc di
 	xor bl, al
@@ -975,13 +984,19 @@ decode_rle_to_backbuffer:
 	cmp di, 64000
 	jae .rle_done
 	mov al, [ds:si]		; count
-	mov bl, [ds:si+1]	; color
+	mov bl, [ds:si+1]	; color (235 = DELTA_SKIP)
 	add si, 2
 	push cx
 	mov cl, al
 	xor ch, ch
+	cmp bl, 235
+	je .rle_skip
 	mov al, bl
 	rep stosb
+	jmp .rle_next
+.rle_skip:
+	add di, cx
+.rle_next:
 	pop cx
 	dec cx
 	jnz .rle_pair
@@ -1422,17 +1437,6 @@ prompt_search_query:
 blit_backbuffer:
 	push ds
 	push es
-	; Wait for vertical retrace
-	mov dx, 03DAh
-.vwait1:
-	in al, dx
-	test al, 08h
-	jnz .vwait1
-.vwait2:
-	in al, dx
-	test al, 08h
-	jz .vwait2
-
 	mov ax, BACK_SEG
 	mov ds, ax
 	mov ax, VRAM_SEG
