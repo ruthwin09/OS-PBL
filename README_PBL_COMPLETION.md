@@ -1,122 +1,133 @@
-# RUTHWIN OS — PBL Final Project Delivery Report
+# RUTHWIN OS (GMU OS 0.1) - OS PBL Completion & Technical Guide
 
-**Course**: UE25CS2304 Operating System PBL  
-**System Name**: RUTHWIN OS (GMU OS 0.1 / MikeOS 4.7.0 16-bit Real-Mode x86 Derivative)  
-**Shell Prompt**: `RUTHWIN> `  
-**Status**: All Milestones (Weeks 1–10) + Extra Subsystems Fully Implemented & Verified  
-
----
-
-## 1. Overall Milestone Progress Table (Weeks 1 – 10)
-
-| Week | Milestone Requirement | Implemented Feature | Primary Files | Verification Status |
-| :---: | :--- | :--- | :--- | :---: |
-| **W1** | Base OS Boot & Welcome | Real-mode bootloader, kernel setup, welcome dialog | `source/bootload/bootload.bin`, `source/kernel.asm` | **Verified** |
-| **W2** | Custom CLI Prompt | Team shell prompt `RUTHWIN> ` | `source/features/cli.asm` | **Verified** |
-| **W3** | HELP System | Custom help reference cataloging all commands | `source/features/cli.asm` | **Verified** |
-| **W4** | New CLI Command | `TEAM` command + PC speaker `PIKACHU` sound command | `source/features/cli.asm` | **Verified** |
-| **W5** | C Application | 16-bit C app compiled with Clang/LLD without Linux/WSL (`GMUINFO.BIN`) | `c_src/examples/gmuinfo.c`, `c_src/include/gmuos.h` | **Verified** |
-| **W6** | Richer SYSINFO | C-to-OS API wrappers for time, date, version, memory offset | `c_src/examples/gmuinfo.c`, `c_src/include/gmuos.h` | **Verified** |
-| **W7** | Enhanced File Listing | `DIR` header banner, 3-column layout, file count footer | `source/features/cli.asm` | **Verified** |
-| **W8** | New OS API Wrapper | `gmu_get_file_list()` (API Vector `0x0042`) integrated into C app | `c_src/include/gmuos.h`, `c_src/examples/gmuinfo.c` | **Verified** |
-| **W9** | File Behavior & Protection | 1. `STAT <file>`: metadata, cluster math (512B/cluster), FAT integrity.<br>2. System Protection: `DEL KERNEL.BIN` blocked with access denied warning. | `source/features/cli.asm`, `source/features/disk.asm` | **Verified** |
-| **W10** | Team Subsystem Extension | Dynamic VGA UI Theme Switcher (`COLOR [0..5]`) using BIOS `int 10h, ah=6` full-screen scroll with prompt preservation | `source/features/cli.asm` | **Verified** |
-| **Bonus 1** | Retro Arcade Game | **Space Shuttle Defender** (`SHUTTLE.BIN` or `GAME`): full real-mode arcade shooter with player shuttle, alien waves, lasers, lives, and PC speaker audio | `programs/shuttle.asm`, `programs/SHUTTLE.BIN` | **Verified** |
-| **Bonus 2** | Live Webcam Streaming | **Retro Low-Res Webcam** (`CAMERA.BIN` + `webcam_streamer.py`): streams 80x23 ASCII/pixel grid from host webcam via QEMU COM1 (`0x3F8`) with live palette switching | `programs/camera.asm`, `webcam_streamer.py`, `start_camera.bat` | **Verified** |
+**Base OS**: MikeOS 4.7.0 (16-bit real-mode x86; original sources preserved in `upstream_original/` under `doc/LICENSE.TXT`)  
+**Institution**: GM University, Davanagere (2026)  
+**Target Media**: 1.44 MB FAT12 Floppy (`disk_images/gmuos.flp` & `disk_images/gmuos.week9-10-complete.flp`)
 
 ---
 
-## 2. Week 9 & 10 Technical Details
+## 1. System Architecture
 
-### Week 9: File-Management Behavior & Protection
-- **System File Protection Guard**:
-  In `del_file`, prior to deleting a root directory entry or freeing FAT clusters, the target filename is compared against `'KERNEL'` using `os_string_strincmp`.
-  - **Output on `DEL KERNEL.BIN`**:
-    ```text
-    Access denied: System protected file cannot be deleted!
-    ```
-- **Deep File Inspection (`STAT <file>`)**:
-  - Validates entry in FAT12 root directory via `os_get_file_size`.
-  - Computes allocated 512-byte disk sectors:
-    $$\text{Sectors} = \left\lfloor \frac{\text{FileSize} + 511}{512} \right\rfloor$$
-  - Reports status and FAT integrity.
-  - **Expected Output (`STAT KERNEL.BIN`)**:
-    ```text
-    --- FILE INFORMATION REPORT ---
-    File Name   : KERNEL.BIN
-    File Size   : 21769 bytes
-    Disk Space  : 43 sector(s) (512B/cluster)
-    File Status : Valid FAT12 file (Integrity Verified)
-    ```
+```mermaid
+flowchart LR
+    subgraph Host["Host Machine (Python 3)"]
+        YTD["ytube_bridge.py (yt-dlp / ffmpeg / OpenCV / Procedural)"]
+        CAM["webcam_streamer.py"]
+        TEST["tests/test_lab.py"]
+    end
 
-### Week 10: Dynamic VGA UI Palette Switcher (`COLOR [0..5]`)
-- Command `COLOR` invokes BIOS video interrupt service `int 10h, ah=6`:
-  - `COLOR 0`: Standard Monochrome (attribute `0x07`)
-  - `COLOR 1`: Matrix CRT (Bright Green, attribute `0x0A`)
-  - `COLOR 2`: Amber CRT (Bright Yellow/Amber, attribute `0x0E`)
-  - `COLOR 3`: Turbo C / DOS Blue (Bright White on Blue, attribute `0x1F`)
-  - `COLOR 4`: Synthwave Purple (attribute `0x5F`)
-  - `COLOR 5`: Cyan Terminal (attribute `0x3F`)
-- Calling `COLOR` without parameters displays an interactive theme menu:
-  ```text
-  COLOR [0-5]: 0=Mono 1=Green 2=Amber 3=Blue 4=Purple 5=Cyan
+    subgraph Guest["QEMU i386 (16-bit Real Mode Segment 0x2000)"]
+        BOOT["bootload.asm (512B FAT12 Boot Sector)"]
+        KERN["kernel.asm (Main Menu + 0x0003..0x00D2 Syscalls)"]
+        CLI["cli.asm (RUTHWIN> Shell + lab/ytube hooks)"]
+        YT["YTUBE.APP (Mode 13h Double-Buffered Player)"]
+        LAB["LAB.BIN (16-bit C Command Lab Weeks 1-10)"]
+        WEC["CAMERA.BIN / PIKACHU.BIN / SHUTTLE.BIN"]
+        FAT12["FAT12 RootFS + YTDEMO.DAT + LABNOTE.TXT"]
+    end
+
+    BOOT --> KERN
+    KERN --> CLI
+    KERN --> YT
+    KERN --> LAB
+    YTD <-->|"TCP 23456 <-> COM1 0x3F8 ('YT' Framed Protocol)"| YT
+    CAM -->|"TCP 12345 <-> COM1 0x3F8 (VGA Text Cells)"| WEC
+    YT -->|"Fallback Clip"| FAT12
+    LAB -->|"0021h/0096h/009Fh/00A2h/0042h"| FAT12
+    TEST -.->|"COM1 Output Verification"| LAB
+```
+
+### Memory Map (`Segment 0x2000` + Extended Conventional Segments)
+
+| Region | Address | Purpose |
+| :--- | :--- | :--- |
+| Kernel + CLI | `0x2000:0000` - `0x2000:5FFF` (24 KiB limit) | `KERNEL.BIN` + MikeOS API vectors + `RUTHWIN>` CLI |
+| Kernel Disk Buffer | `0x2000:6000` - `0x2000:7FFF` (8 KiB) | FAT12 sector & cluster scratch buffer |
+| External App Slot | `0x2000:8000` - `0x2000:FFFF` (32 KiB) | Loaded `.BIN` / `.APP` apps (`LAB.BIN`, `YTUBE.APP`, `PIKACHU.BIN`) |
+| YTUBE Backbuffer | `0x3000:0000` - `0x3000:F9FF` (64,000 B) | Off-screen `320x200x256` Mode 13h framebuffer (`VGA 0xA000`) |
+| YTUBE Packet RX | `0x4000:0000` - `0x4000:FBF4` (64,500 B) | COM1 incoming RLE video / palette / PCM packet buffer |
+
+---
+
+## 2. How to Build (Single Command per Platform)
+
+All three build flows assemble the bootloader (`source/bootload/bootload.asm`), kernel (`source/kernel.asm`), NASM apps (`programs/*.asm`, emitting `YTUBE.APP` + `*.bin`), compile the 16-bit C programs (`c_src/examples/*.c` -> `GMUINFO.BIN`, `LEAPYEAR.BIN`, `LAB.BIN`), and pack both 1.44 MB FAT12 images via `tools/mkfloppy.py` without requiring admin/root mount privileges.
+
+### Windows
+```bat
+build-gmu-win.bat
+```
+*Requirements*: `nasm.exe` (`C:\msys64\usr\bin\nasm.exe` or on `PATH`), `python` (`C:\Python314\python.exe` or on `PATH`), and optionally MSYS2 UCRT64 `clang.exe` + `ld.lld.exe` (falls back to `c_src\prebuilt\*.BIN` if absent).
+
+### Linux / WSL
+```sh
+sh ./build-gmu-linux.sh
+# or ./build-linux.sh (auto-delegates to rootless build when non-root)
+```
+*Requirements*: `nasm`, `python3`, `gcc` (with `-m16` support) or `clang` + `ld` / `ld.lld`.
+
+### macOS
+```sh
+sh ./build-macos.sh
+```
+*Requirements*: Homebrew `nasm`, `python3`, and optionally `llvm`/`clang` (`--target=i386-unknown-elf`).
+
+---
+
+## 3. How to Run & Verify
+
+### Standard QEMU Boot
+```bat
+C:\msys64\ucrt64\bin\qemu-system-i386.exe -fda disk_images\gmuos.week9-10-complete.flp -audiodev dsound,id=snd -device sb16,audiodev=snd -machine pcspk-audiodev=snd -boot a
+```
+*(Linux/macOS: replace `qemu-system-i386.exe` with `qemu-system-i386` and `-audiodev sdl,id=snd` or `-audiodev pa,id=snd`.)*
+
+### Launch YTUBE Host Bridge + OS Together
+- **Windows**:
+  ```bat
+  start_ytube.bat
+  ```
+  *(Pass an optional search term or YouTube URL when `yt-dlp` and `ffmpeg` are on `PATH`, e.g. `start_ytube.bat "8bit synthwave"`, or run `start_ytube.bat --file video.mp4` via OpenCV, or run with no arguments to serve the 5 built-in procedural Mode 13h channels.)*
+- **Linux / macOS**:
+  ```sh
+  ./start_ytube.sh
   ```
 
----
-
-## 3. Bonus Subsystems
-
-### 1. Space Shuttle Defender (`SHUTTLE.BIN`)
-- **Direct VGA Text Buffer (`0xB800:0000`) Rendering**: Smooth 30+ FPS arcade performance.
-- **Controls**:
-  - `[<- ->]` or `[A/D]`: Steer space shuttle (`^`, `/M\`).
-  - `[SPACE]`: Fire yellow laser missiles.
-  - `[ESC]`: Clean exit back to `RUTHWIN>` shell.
-- **Features**: 8 alien invaders (Scouts `<#>`, Cruisers `{*}`) and Asteroids `(O)`, falling bombs (`v`), 3 player lives, progressive waves with speed acceleration, and PC speaker laser/explosion sound effects.
-
-### 2. Live Low-Res Webcam Streaming (`CAMERA.BIN`)
-- **Host-to-Guest Bridge**: `webcam_streamer.py` captures the Windows webcam using OpenCV, applies CLAHE contrast equalization, flips horizontally, downsamples to an 80×23 ASCII grid (`" .:-=+*#%@"`), and streams over QEMU's virtual serial port COM1 (`0x3F8`).
-- **Real-Time Palette Switching**:
-  - Press `1`: Green Matrix CRT
-  - Press `2`: Vintage Amber CRT
-  - Press `3`: Sci-Fi Cyan
-  - Press `ESC` or `Q`: Return to shell.
-
----
-
-## 4. Quick Execution Guide
-
-All components are pre-compiled and injected into the floppy disk image `disk_images/gmuos.week9-10-complete.flp`.
-
-### Standard OS Session (Shell, C Apps, Games)
-In the project directory, run:
-```cmd
-run
+### Automated Command Lab Verification (`tests/test_lab.py`)
+```sh
+python tests/test_lab.py
 ```
-*(or run `C:\msys64\ucrt64\bin\qemu-system-i386.exe -fda disk_images\gmuos.week9-10-complete.flp -boot a`)*
-
-### Webcam Streaming Session
-In the project directory, run:
-```cmd
-start_camera
-```
-*(launches the Python webcam bridge and starts QEMU with COM1 enabled)*
+Boots QEMU headless, enters `COMMAND LAB`, runs `lab help` and `lab all` via keyboard automation, captures COM1 serial output, and asserts all 53 expected markers across Weeks 1–10 (`[LAB_ALL_START]` .. `[LAB_ALL_COMPLETE]`).
 
 ---
 
-## 5. Verified Command Reference in RUTHWIN OS
+## 4. Command Lab (Weeks 1–10) Curriculum Table
 
-| Command | Action |
-| :--- | :--- |
-| `HELP` | Catalog of all available shell commands |
-| `TEAM` | Displays course information and team identity |
-| `PIKACHU` | Plays 8-bit PC speaker audio sound sample |
-| `DIR` / `LS` | Enhanced 3-column directory listing with footer count |
-| `STAT <file>` | File metadata, byte size, cluster count, and integrity status |
-| `DEL <file>` | Deletes file (with protection guard against `KERNEL.BIN`) |
-| `COLOR [0-5]` | Real-time VGA color theme switcher |
-| `GMUINFO` | Student 16-bit C application (Week 5–8 C API integration) |
-| `SHUTTLE` / `GAME` | Retro Space Shuttle Defender arcade shooting game |
-| `CAMERA` | Live 80x23 pixelated webcam feed from host via COM1 |
-| `CLS` | Clears the terminal screen |
-| `EXIT` | Reboots or exits shell |
+> **Assumed Curriculum Note**: Because the project specification left the week-wise syllabus list blank, Weeks 1–10 use the standard OS Laboratory progression below (accessible via Main Menu option **3. COMMAND LAB (Weeks 1-10)** or CLI commands `lab`, `lab help`, `lab week <1..10>`, `lab run <cmd>`, `lab all`).
+
+| Week | Topic | Commands Implemented | Execution Mode | Notes / Syscalls Used |
+| :--- | :--- | :--- | :--- | :--- |
+| **Week 1** | Basic Shell | `ls`, `cd`, `pwd`, `cat`, `echo`, `clear` | **Real FAT12/BIOS** (`ls`, `cat`, `echo`, `clear`) + Virtual CWD (`cd`, `pwd`) | `0042h` `os_get_file_list`, `0021h` `os_load_file`, `0003h`, `0009h` |
+| **Week 2** | File Operations | `touch`, `cp`, `mv`, `rm`, `mkdir` | **Real FAT12** (`touch`, `cp`, `mv`, `rm`) + Simulated (`mkdir`) | `0099h` `os_file_exists`, `0096h` `os_write_file`, `00A2h` `os_rename_file`, `009Fh` `os_remove_file` |
+| **Week 3** | Permissions & File Info | `chmod`, `wc`, `head`, `tail` | **Real FAT12** (`wc`, `head`, `tail`) + Simulated (`chmod`) | Line/word/byte analysis via `0021h`; POSIX bitmask explained over FAT12 |
+| **Week 4** | Text Processing | `grep`, `sort`, `uniq` | **Real FAT12 Text Pipeline** | In-RAM line splitting + search/lexicographic sort on real `LABNOTE.TXT` |
+| **Week 5** | Process Basics | `ps`, `kill`, `sleep`, `fork` (`fork/exec`) | **Real PIT Sleep** (`sleep`) + Simulated PCB (`ps`, `kill`, `fork`) | `0024h` `os_pause` + cooperative PCB state transitions |
+| **Week 6** | CPU Scheduling | `fcfs`, `sjf`, `rr` | **In-OS C Simulator** | ASCII Gantt charts + integer fixed-point Avg WT / Avg TAT |
+| **Week 7** | Synchronisation | `prodcons`, `sem` | **In-OS C Simulator** | Bounded 4-slot buffer trace (`empty`/`full`/`mutex`) + Dijkstra P/V trace |
+| **Week 8** | Deadlock | `banker`, `wfg` | **In-OS C Simulator** | 5x3 Banker's safety sequence `<P1 -> P3 -> P0 -> P2 -> P4>` + DFS cycle check |
+| **Week 9** | Memory Management | `paging`, `fifo`, `lru`, `opt` | **In-OS C Simulator** | Page table frame/offset translation + 3-frame hit/fault trace |
+| **Week 10** | File Systems & Disk | `fsinfo`, `diskfcfs`, `sstf`, `scan` | **Real FAT12 Info** (`fsinfo`) + Disk Arm Simulators | Live root slot usage + seek distances (`FCFS=640`, `SSTF=236`, `SCAN=331`) |
+
+---
+
+## 5. Legacy OS Features Preserved
+- **Weeks 1–10 Kernel Base**: Custom welcome/menu flow, `RUTHWIN>` prompt, `DIR` pager, `DEL` kernel guard, `TEAM` info, `GMUINFO.BIN`, `LEAPYEAR.BIN`, `SHUTTLE.BIN`, `CAMERA.BIN` (full 16-color VGA webcam streamer via `webcam_streamer.py`), and `PIKACHU.BIN` (11,025 Hz SB16 DMA audio).
+- **Upstream Attribution**: All original MikeOS 4.7.0 files, license (`doc/LICENSE.TXT`), and `upstream_original/` backup directory remain intact.
+
+---
+
+## 6. Known 16-Bit Real-Mode Limitations
+1. **Networking & Video Codecs (`YTUBE.APP`)**: 8086 real mode has no TCP/IP NIC stack or H.264/AAC decoder within a 64 KiB segment, so `ytube_bridge.py` performs stream fetching/transcoding on the host and sends `320x200` 256-color RLE frames + `4000 Hz` 8-bit PCM over COM1 (`doc/PROTOCOL.md`). Host `ffmpeg` and `yt-dlp` are optional (falls back cleanly to OpenCV local files, built-in 5 live procedural channels, or offline `YTDEMO.DAT`).
+2. **Audio Playback**: Live bridged streams approximate `4000 Hz` PCM pitch via PIT Channel 2 PC speaker zero-crossing estimation (avoiding COM1/ISA DMA contention); pre-rendered `PIKACHU.BIN` continues to use true 8-bit SB16 DMA playback.
+3. **Flat FAT12 Root Directory**: MikeOS 4.7.0 only resolves 8.3 root directory entries (max 224 entries, no subdirectory traversal or UNIX `rwx` permission bits), so `cd`/`pwd`/`mkdir`/`chmod` honestly model those semantics cleanly in RAM while `ls`, `cat`, `touch`, `cp`, `mv`, `rm`, `wc`, `head`, `tail`, `grep`, `sort`, `uniq`, and `fsinfo` operate on real FAT12 sectors.
+4. **No Preemptive Multitasking or Hardware MMU**: Real-mode x86 executes one 32 KiB `.BIN`/`.APP` at `0x2000:8000` at a time, so `ps`/`kill`/`fork`, CPU scheduling, synchronisation, deadlock, paging, and disk scheduling run as deterministic interactive C simulators inside `LAB.BIN`.

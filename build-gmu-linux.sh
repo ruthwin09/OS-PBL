@@ -1,21 +1,41 @@
 #!/bin/sh
-# GMU OS 0.1 convenience build for Linux / WSL-like GCC environments.
-#
-# 1) Build student-facing C applications using gcc -m16.
-# 2) Invoke the original MikeOS NASM build to rebuild bootloader/kernel/image.
-# 3) Add the GMU identity text file and create disk_images/gmuos.flp.
-#
-# Note: the upstream build-linux.sh requires root for loopback mounting.
+# RUTHWIN OS (GMU OS 0.1) - Single-Command Linux/WSL Build (rootless!)
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$ROOT"
-./c_src/build-c-linux.sh
-./build-linux.sh
 
-mkdir -p tmp-gmu-loop
-mount -o loop -t vfat disk_images/mikeos.flp tmp-gmu-loop
-cp gmu_docs/GMU_OS.TXT tmp-gmu-loop/GMU_OS.TXT
-umount tmp-gmu-loop
-rmdir tmp-gmu-loop
-cp disk_images/mikeos.flp disk_images/gmuos.flp
-printf '%s\n' '>>> GMU OS image ready: disk_images/gmuos.flp'
+echo ">>> [1/5] Assembling bootloader..."
+nasm -O0 -w+orphan-labels -f bin -o source/bootload/bootload.bin source/bootload/bootload.asm
+
+echo ">>> [2/5] Assembling kernel..."
+(cd source && nasm -O0 -w+orphan-labels -f bin -o kernel.bin kernel.asm)
+
+echo ">>> [3/5] Assembling NASM applications..."
+(
+    cd programs
+    for i in *.asm; do
+        base=$(basename "$i" .asm)
+        if [ "$base" = "ytube" ]; then
+            nasm -O0 -w+orphan-labels -f bin "$i" -o YTUBE.APP
+        else
+            nasm -O0 -w+orphan-labels -f bin "$i" -o "$base.bin"
+        fi
+    done
+)
+
+echo ">>> [4/5] Building 16-bit C applications..."
+sh ./c_src/build-c-linux.sh
+
+if [ ! -f programs/YTDEMO.DAT ] && command -v python3 >/dev/null 2>&1; then
+    python3 ytube_bridge.py --export-offline programs/YTDEMO.DAT || true
+fi
+
+echo ">>> [5/5] Building 1.44 MB FAT12 floppy images..."
+python3 tools/mkfloppy.py
+
+if command -v mkisofs >/dev/null 2>&1; then
+    rm -f disk_images/gmuos.iso
+    mkisofs -quiet -V 'RUTHWINOS' -input-charset iso8859-1 -o disk_images/gmuos.iso -b gmuos.flp disk_images/ || true
+fi
+
+printf '%s\n' '>>> RUTHWIN OS images ready: disk_images/gmuos.flp & disk_images/gmuos.week9-10-complete.flp'

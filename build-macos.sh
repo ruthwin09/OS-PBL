@@ -1,8 +1,14 @@
 #!/bin/bash -u
 
 if ! [ "$(id -u)" -eq 0 ]; then
- 	echo "[halt] Not running with superuser privileges."
- 	exit 1
+ 	echo "[info] Not running as root; using rootless Python FAT12 build for macOS."
+	nasm -O0 -f bin -o source/bootload/bootload.bin source/bootload/bootload.asm || exit 1
+	(cd source && nasm -O0 -f bin -o kernel.bin kernel.asm) || exit 1
+	(cd programs && for i in *.asm; do b=$(basename "$i" .asm); if [ "$b" = "ytube" ]; then nasm -O0 -f bin "$i" -o YTUBE.APP; else nasm -O0 -f bin "$i" -o "$b.bin"; fi; done) || exit 1
+	sh ./c_src/build-c-linux.sh || true
+	python3 tools/mkfloppy.py || exit 1
+	echo "[done] macOS rootless build completed: disk_images/gmuos.flp"
+	exit 0
 fi
 
 echo "[okay] running as superuser."
@@ -81,11 +87,17 @@ cd ..
 
 cd programs
 for i in *.asm; do
-	"$NASM_PATH" -O0 -f bin $i -o "$(basename $i .asm).bin" || exit 1
+	b="$(basename "$i" .asm)"
+	if [ "$b" = "ytube" ]; then
+		"$NASM_PATH" -O0 -f bin "$i" -o YTUBE.APP || exit 1
+	else
+		"$NASM_PATH" -O0 -f bin "$i" -o "$b.bin" || exit 1
+	fi
 	echo "[okay] assembled program: $i"
 done
 echo "[okay] assembled all programs"
 cd ..
+sh ./c_src/build-c-linux.sh || true
 
 cp disk_images/mikeos.flp disk_images/mikeos.dmg
 echo "[okay] copied floppy image"
@@ -103,7 +115,7 @@ mount -t msdos "$dev" "$tmp_file"
 [ $? -ne 0 ] && echo "[halt] could not mount "$dev"" >&2 && exit 1
 
 cp source/kernel.bin "$tmp_file/"
-cp programs/*.bin programs/*.bas programs/sample.pcx programs/vedithlp.txt programs/gen.4th programs/hello.512 "$tmp_file"
+cp programs/*.bin programs/*.BIN programs/*.APP programs/*.DAT programs/*.bas programs/sample.pcx programs/vedithlp.txt programs/gen.4th programs/hello.512 "$tmp_file" 2>/dev/null || true
 echo "[okay] added programs to image"
 
 diskutil umount "$tmp_file"

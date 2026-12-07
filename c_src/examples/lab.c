@@ -19,7 +19,6 @@ static gmu_u8 g_vdir_active = 0;
 /* Scratch buffers (keep total < 3.5 KB inside segment limit) */
 static char g_list_buf[1024];
 static char g_file_buf[1536];
-static char g_tmp_buf[128];
 
 static char ch_lower(char c)
 {
@@ -35,15 +34,6 @@ static char ch_upper(char c)
         return (char)(c - ('a' - 'A'));
     }
     return c;
-}
-
-static int s_len(const char *s)
-{
-    int n = 0;
-    while (s[n]) {
-        n++;
-    }
-    return n;
 }
 
 static void s_copy(char *dst, const char *src, int max_bytes)

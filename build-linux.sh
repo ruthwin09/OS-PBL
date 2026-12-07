@@ -10,9 +10,8 @@
 
 
 if test "`whoami`" != "root" ; then
-	echo "You must be logged in as root to build (for loopback mounting)"
-	echo "Enter 'su' or 'sudo bash' to switch to root"
-	exit
+	echo "Not running as root; delegating to rootless ./build-gmu-linux.sh..."
+	exec sh ./build-gmu-linux.sh
 fi
 
 
@@ -41,10 +40,17 @@ cd programs
 
 for i in *.asm
 do
-	nasm -O0 -w+orphan-labels -f bin $i -o `basename $i .asm`.bin || exit
+	base=`basename $i .asm`
+	if [ "$base" = "ytube" ]; then
+		nasm -O0 -w+orphan-labels -f bin $i -o YTUBE.APP || exit
+	else
+		nasm -O0 -w+orphan-labels -f bin $i -o $base.bin || exit
+	fi
 done
 
 cd ..
+
+sh ./c_src/build-c-linux.sh || exit
 
 
 echo ">>> Adding bootloader to floppy image..."
@@ -58,7 +64,7 @@ rm -rf tmp-loop
 
 mkdir tmp-loop && mount -o loop -t vfat disk_images/mikeos.flp tmp-loop && cp source/kernel.bin tmp-loop/
 
-cp programs/*.bin programs/*.bas programs/sample.pcx programs/vedithlp.txt programs/gen.4th programs/hello.512 tmp-loop
+cp programs/*.bin programs/*.BIN programs/*.APP programs/*.DAT programs/*.bas programs/sample.pcx programs/vedithlp.txt programs/gen.4th programs/hello.512 tmp-loop/ 2>/dev/null || true
 
 sleep 0.2
 
