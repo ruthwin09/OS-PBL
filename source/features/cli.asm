@@ -135,6 +135,10 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near launch_ytube
 
+	mov di, chrome_string		; 'CHROME' entered?
+	call os_string_compare
+	jc near launch_chrome
+
 	mov di, lab_string		; 'LAB' entered?
 	call os_string_compare
 	jc near launch_lab
@@ -300,6 +304,10 @@ no_kernel_allowed:
 
 launch_ytube:
 	mov ax, ytube_file_string
+	jmp launch_ext_with_params
+
+launch_chrome:
+	mov ax, chrome_file_string
 	jmp launch_ext_with_params
 
 launch_lab:
@@ -1395,7 +1403,7 @@ exit:
 	pcx_extension		db '.PCX', 0
 
 	prompt                  db 'RUTHWIN> ', 0
-    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR=details | LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | STAT=fileinfo | COLOR=palette | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | SHUTTLE=game | CAMERA=webcam | YTUBE=video | LAB=cmdlab | EXIT=quit', 13, 10, 0
+    help_text               db 'RUTHWIN OS - UE25CS2304 | DIR=details | LS=list | COPY=copy | REN=rename | DEL=delete | CAT=view | SIZE=size | STAT=fileinfo | COLOR=palette | CLS=clear | HELP=help | TIME=time | DATE=date | VER=version | TEAM=team | PIKACHU=sound | SHUTTLE=game | CAMERA=webcam | YTUBE=video | CHROME=web | LAB=cmdlab | EXIT=quit', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
@@ -1432,6 +1440,8 @@ exit:
 	shuttle_file_string	db 'SHUTTLE.BIN', 0
 	ytube_string		db 'YTUBE', 0
 	ytube_file_string	db 'YTUBE.APP', 0
+	chrome_string		db 'CHROME', 0
+	chrome_file_string	db 'CHROME.APP', 0
 	lab_string		db 'LAB', 0
 	lab_file_string		db 'LAB.BIN', 0
 	list_string		db 'LS', 0

@@ -11,7 +11,8 @@
 ```mermaid
 flowchart LR
     subgraph Host["Host Machine (Python 3)"]
-        YTD["ytube_bridge.py (yt-dlp / ffmpeg / OpenCV / Procedural)"]
+        YTD["ytube_bridge.py (yt-dlp / ffmpeg / OpenCV + CDP Router)"]
+        CHR["chrome_bridge.py (Headless Google Chrome CDP)"]
         CAM["webcam_streamer.py"]
         TEST["tests/test_lab.py"]
     end
@@ -19,8 +20,9 @@ flowchart LR
     subgraph Guest["QEMU i386 (16-bit Real Mode Segment 0x2000)"]
         BOOT["bootload.asm (512B FAT12 Boot Sector)"]
         KERN["kernel.asm (Main Menu + 0x0003..0x00D2 Syscalls)"]
-        CLI["cli.asm (RUTHWIN> Shell + lab/ytube hooks)"]
-        YT["YTUBE.APP (Mode 13h Double-Buffered Player)"]
+        CLI["cli.asm (RUTHWIN> Shell + lab/ytube/chrome hooks)"]
+        YT["YTUBE.APP (Live YouTube Search + Mode 13h Player)"]
+        CH["CHROME.APP (Real Internet Google Chrome Client)"]
         LAB["LAB.BIN (16-bit C Command Lab Weeks 1-10)"]
         WEC["CAMERA.BIN / PIKACHU.BIN / SHUTTLE.BIN"]
         FAT12["FAT12 RootFS + YTDEMO.DAT + LABNOTE.TXT"]
@@ -29,8 +31,11 @@ flowchart LR
     BOOT --> KERN
     KERN --> CLI
     KERN --> YT
+    KERN --> CH
     KERN --> LAB
     YTD <-->|"TCP 23456 <-> COM1 0x3F8 ('YT' Framed Protocol)"| YT
+    YTD <-->|"TCP 23456 <-> COM1 0x3F8 (0x10..0x13 CDP)"| CH
+    YTD -.-> CHR
     CAM -->|"TCP 12345 <-> COM1 0x3F8 (VGA Text Cells)"| WEC
     YT -->|"Fallback Clip"| FAT12
     LAB -->|"0021h/0096h/009Fh/00A2h/0042h"| FAT12
@@ -82,15 +87,19 @@ C:\msys64\ucrt64\bin\qemu-system-i386.exe -fda disk_images\gmuos.week9-10-comple
 ```
 *(Linux/macOS: replace `qemu-system-i386.exe` with `qemu-system-i386` and `-audiodev sdl,id=snd` or `-audiodev pa,id=snd`.)*
 
-### Launch YTUBE Host Bridge + OS Together
+### Launch Unified Internet Bridge (Live YouTube + Real Google Chrome)
 - **Windows**:
   ```bat
   start_ytube.bat
+  REM or:
+  start_chrome.bat
   ```
-  *(Pass an optional search term or YouTube URL when `yt-dlp` and `ffmpeg` are on `PATH`, e.g. `start_ytube.bat "8bit synthwave"`, or run `start_ytube.bat --file video.mp4` via OpenCV, or run with no arguments to serve the 5 built-in procedural Mode 13h channels.)*
+  - Inside **YTUBE Video Player** (`YTUBE.APP`): press **`S`** to search real live YouTube over the internet, **`Up/Down` + `Enter`** to stream video + audio, **`Space`** pause/resume, **`O`** offline demo (`YTDEMO.DAT`), **`Q`** back.
+  - Inside **CHROME Web Browser** (`CHROME.APP`, menu option 5 or CLI `chrome`): opens live **`https://www.google.com`** via host headless Google Chrome CDP (`chrome_bridge.py`). Use **`G`** to enter any URL or search query (`wikipedia.org`, `youtube.com`, etc.), **Arrow keys** to move cursor, **`Enter`** to click, **`T`** to type text into inputs, **`W`/`S`** to scroll, **`B`** Back, **`R`** Reload, **`Q`** Quit.
 - **Linux / macOS**:
   ```sh
   ./start_ytube.sh
+  # or ./start_chrome.sh
   ```
 
 ### Automated Command Lab Verification (`tests/test_lab.py`)

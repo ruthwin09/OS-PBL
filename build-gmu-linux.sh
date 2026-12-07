@@ -17,6 +17,8 @@ echo ">>> [3/5] Assembling NASM applications..."
         base=$(basename "$i" .asm)
         if [ "$base" = "ytube" ]; then
             nasm -O0 -w+orphan-labels -f bin "$i" -o YTUBE.APP
+        elif [ "$base" = "chrome" ]; then
+            nasm -O0 -w+orphan-labels -f bin "$i" -o CHROME.APP
         else
             nasm -O0 -w+orphan-labels -f bin "$i" -o "$base.bin"
         fi

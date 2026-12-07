@@ -43,6 +43,8 @@ do
 	base=`basename $i .asm`
 	if [ "$base" = "ytube" ]; then
 		nasm -O0 -w+orphan-labels -f bin $i -o YTUBE.APP || exit
+	elif [ "$base" = "chrome" ]; then
+		nasm -O0 -w+orphan-labels -f bin $i -o CHROME.APP || exit
 	else
 		nasm -O0 -w+orphan-labels -f bin $i -o $base.bin || exit
 	fi

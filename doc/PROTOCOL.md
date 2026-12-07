@@ -34,6 +34,10 @@ Every packet uses a 6-byte wrapper around a variable-length payload:
 | `0x07` | `CMD_CONTROL` | Guest -> Host | `action` (1B): `0x01` = Pause, `0x02` = Resume, `0x03` = Stop stream |
 | `0x08` | `PKT_EOS` | Host -> Guest | `0` bytes; signals normal end of video stream |
 | `0x09` | `PKT_ERROR` | Host -> Guest | ASCII error message describing host-side failure |
+| `0x10` | `CMD_BROWSE_URL` | Guest -> Host | ASCII URL or search query opened via headless Chrome CDP |
+| `0x11` | `CMD_BROWSER_INPUT` | Guest -> Host | Action byte `'c'` + `<u16 x, u16 y>` click, or `'u'`/`'d'`/`'b'`/`'r'` (scroll/back/reload) |
+| `0x12` | `PKT_BROWSER_META` | Host -> Guest | Current active URL string displayed in `CHROME.APP` top bar |
+| `0x13` | `CMD_BROWSER_TYPE` | Guest -> Host | ASCII text typed into focused Chrome input field + Enter |
 
 ## 3. Offline Demo Container (`YTDEMO.DAT`)
 

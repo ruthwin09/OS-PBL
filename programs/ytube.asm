@@ -90,6 +90,10 @@ home_loop:
 	je .resync
 	cmp al, 'R'
 	je .resync
+	cmp al, 's'
+	je .search_yt
+	cmp al, 'S'
+	je .search_yt
 	cmp al, 'o'
 	je .run_offline
 	cmp al, 'O'
@@ -116,6 +120,12 @@ home_loop:
 
 .resync:
 	call sync_bridge_list
+	jmp home_loop
+
+.search_yt:
+	call prompt_search_query
+	jc home_loop
+	call sync_bridge_query
 	jmp home_loop
 
 .run_offline:
@@ -216,6 +226,14 @@ sb_write:
 ; Bridge Sync & Protocol Helpers
 ; ==================================================================
 sync_bridge_list:
+	mov word [query_len], 0
+	mov word [rx_wait_sync], 36
+	jmp sync_bridge_common
+
+sync_bridge_query:
+	mov word [rx_wait_sync], 220	; ~12s for live internet yt-dlp search
+
+sync_bridge_common:
 	mov byte [bridge_online], 0
 	; Drain stale RX bytes
 	mov cx, 256
@@ -230,11 +248,12 @@ sync_bridge_list:
 
 .send_req:
 	mov al, CMD_LIST
-	xor cx, cx
+	mov si, search_buf
+	mov cx, [query_len]
 	call send_yt_packet
 
-	; Wait for PKT_LIST with ~2.0s BIOS-tick timeout (36 ticks at 18.2 Hz)
-	mov word [rx_timeout], 36
+	mov ax, [rx_wait_sync]
+	mov word [rx_timeout], ax
 	call recv_yt_packet
 	jc .offline
 	cmp byte [rx_type], PKT_LIST
@@ -501,6 +520,14 @@ play_live_stream:
 	mov si, play_idx_byte
 	mov cx, 1
 	call send_yt_packet
+
+	; Wait up to ~6s for initial PKT_PALETTE while yt-dlp resolves stream URL
+	mov word [rx_timeout], 110
+	call recv_yt_packet
+	jc .stream_loop
+	cmp byte [rx_type], PKT_PALETTE
+	jne .got_pkt
+	call apply_pkt_palette
 
 .stream_loop:
 	; Check keyboard controls non-blockingly
@@ -1293,6 +1320,83 @@ draw_play_hud:
 	call draw_text_320
 	ret
 
+prompt_search_query:
+	mov word [query_len], 0
+	mov byte [search_buf], 0
+.redraw:
+	call draw_home_screen
+	mov byte [rect_col], COL_SEL
+	mov ax, 8
+	mov bx, 23
+	mov cx, 304
+	mov dx, 14
+	call draw_rect
+
+	mov cx, 12
+	mov dx, 26
+	mov bl, COL_YELLOW
+	mov si, msg_srch_lbl
+	call draw_text_320
+
+	mov cx, 76
+	mov dx, 26
+	mov bl, COL_WHITE
+	mov si, search_buf
+	call draw_text_320
+	call blit_backbuffer
+
+	call os_wait_for_key
+	cmp al, 27		; ESC
+	je .cancel
+	cmp al, 13		; Enter
+	je .submit
+	cmp al, 8		; Backspace
+	je .bksp
+	cmp al, 32
+	jb .redraw
+	cmp al, 126
+	ja .redraw
+	mov bx, [query_len]
+	cmp bx, 26
+	jae .redraw
+	mov [search_buf + bx], al
+	inc bx
+	mov byte [search_buf + bx], 0
+	mov [query_len], bx
+	jmp .redraw
+
+.bksp:
+	mov bx, [query_len]
+	cmp bx, 0
+	je .redraw
+	dec bx
+	mov byte [search_buf + bx], 0
+	mov [query_len], bx
+	jmp .redraw
+
+.submit:
+	cmp word [query_len], 0
+	je .cancel
+	; Show "Searching..." banner
+	mov byte [rect_col], COL_BG
+	mov ax, 8
+	mov bx, 23
+	mov cx, 304
+	mov dx, 14
+	call draw_rect
+	mov cx, 12
+	mov dx, 26
+	mov bl, COL_YELLOW
+	mov si, msg_searching
+	call draw_text_320
+	call blit_backbuffer
+	clc
+	ret
+
+.cancel:
+	stc
+	ret
+
 blit_backbuffer:
 	push ds
 	push es
@@ -1353,7 +1457,13 @@ demo_note	dw 0
 ui_title	db 'YTUBE - RUTHWIN OS VIDEO STREAMER', 0
 ui_status_on	db 'Bridge: COM1 Connected (Live Stream)', 0
 ui_status_off	db 'Bridge: Offline (Press [O] for Demo)', 0
-ui_footer	db '[UP/DN]Sel [ENT]Play [O]Demo [R]Sync Q', 0
+ui_footer	db '[UP/DN]Sel [ENT]Play [S]Srch [O]Demo Q', 0
+
+msg_srch_lbl	db 'Search:', 0
+msg_searching	db 'Searching live YouTube over COM1...', 0
+rx_wait_sync	dw 36
+query_len	dw 0
+search_buf	times 32 db 0
 
 hud_playing	db 'PLAYING', 0
 hud_paused	db 'PAUSED ', 0

@@ -29,13 +29,39 @@ PKT_PALETTE = 0x04
 PKT_FRAME_RLE = 0x05
 PKT_AUDIO_U8 = 0x06
 CMD_CONTROL = 0x07
+CMD_EOS_CONTROL_END = 0x09
 PKT_EOS = 0x08
 PKT_ERROR = 0x09
 
+# Chrome Browser Protocol Commands (handled cleanly via chrome_bridge.py on same COM1)
+CMD_BROWSE_URL = 0x10
+CMD_BROWSER_INPUT = 0x11
+PKT_BROWSER_META = 0x12
+CMD_BROWSER_TYPE = 0x13
+
 WIDTH = 320
 HEIGHT = 200
-FPS = 10
-AUDIO_RATE = 4000  # 4000 Hz mono 8-bit unsigned -> 400 bytes per 10fps frame
+FPS = 8
+AUDIO_RATE = 4000  # 4000 Hz mono 8-bit unsigned -> 500 bytes per 8fps frame
+
+
+def find_ytdlp():
+    try:
+        import yt_dlp  # noqa: F401
+        return "python-module"
+    except ImportError:
+        return shutil.which("yt-dlp")
+
+
+def find_ffmpeg():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
 
 
 def build_vga_palette():
@@ -90,14 +116,14 @@ def rle_encode(flat_pixels):
     return bytes(out)
 
 
-def encode_safe_rle(idx_frame):
-    """Encode 320x200 frame while guaranteeing RLE size fits guest 64500-byte RX buffer."""
+def encode_safe_rle(idx_frame, target_max=28000):
+    """Encode 320x200 frame while keeping COM1 bandwidth brisk and <= 64500B RX limit."""
     rle = rle_encode(idx_frame)
-    if len(rle) > 60000:
+    if len(rle) > target_max:
         small = np.array(idx_frame, dtype=np.uint8, copy=True)
         small[:, 1::2] = small[:, ::2]
         rle = rle_encode(small)
-    if len(rle) > 60000:
+    if len(rle) > 58000:
         small[:, 1::4] = small[:, ::4]
         small[:, 2::4] = small[:, ::4]
         small[:, 3::4] = small[:, ::4]
@@ -174,11 +200,36 @@ def encode_video_list(entries):
 
 
 def search_ytdlp(query):
-    """Query YouTube via yt-dlp when installed."""
+    """Query live YouTube via yt_dlp Python API (or yt-dlp CLI fallback)."""
+    target = query if query.startswith("http") else f"ytsearch5:{query}"
+    try:
+        import yt_dlp
+        opts = {"quiet": True, "extract_flat": True, "no_warnings": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(target, download=False)
+        raw_entries = info.get("entries", [info]) if info else []
+        videos = []
+        for entry in raw_entries:
+            if not entry:
+                continue
+            title = (entry.get("title") or "YouTube Video").encode("ascii", "ignore").decode("ascii").strip() or "YouTube Video"
+            dur_s = int(entry.get("duration") or 0)
+            dur = f"{dur_s//60}:{dur_s%60:02d}" if dur_s else "LIVE"
+            url = entry.get("webpage_url") or entry.get("url")
+            if url and not str(url).startswith("http"):
+                url = f"https://www.youtube.com/watch?v={url}"
+            if url:
+                videos.append({"title": title, "dur": dur, "url": url})
+            if len(videos) >= 5:
+                break
+        if videos:
+            return videos
+    except Exception as e:
+        print(f"[BRIDGE] yt_dlp search note: {e}")
+
     ytdlp = shutil.which("yt-dlp")
     if not ytdlp:
         return None
-    target = query if query.startswith("http") else f"ytsearch5:{query}"
     cmd = [ytdlp, "--dump-json", "--flat-playlist", "--no-warnings", target]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
@@ -189,7 +240,7 @@ def search_ytdlp(query):
             if not line.strip():
                 continue
             info = json.loads(line)
-            title = info.get("title", "YouTube Video")
+            title = (info.get("title") or "YouTube Video").encode("ascii", "ignore").decode("ascii").strip() or "YouTube Video"
             dur_s = int(info.get("duration") or 0)
             dur = f"{dur_s//60}:{dur_s%60:02d}" if dur_s else "LIVE"
             url = info.get("webpage_url") or info.get("url")
@@ -204,30 +255,55 @@ def search_ytdlp(query):
         return None
 
 
+def resolve_media_urls(url):
+    """Resolve video_url and audio_url via yt_dlp Python API or CLI."""
+    try:
+        import yt_dlp
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "format": "best[height<=360]/bestvideo[height<=480]+bestaudio/best",
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        rf = info.get("requested_formats")
+        if rf and len(rf) >= 2:
+            return rf[0]["url"], rf[1]["url"]
+        if info.get("url"):
+            return info["url"], info["url"]
+    except Exception as e:
+        print(f"[BRIDGE] yt_dlp resolve error: {e}")
+
+    ytdlp = shutil.which("yt-dlp")
+    if ytdlp:
+        res = subprocess.run([ytdlp, "-g", "-f", "best[height<=360]/bestvideo[height<=480]+bestaudio/best", url],
+                             capture_output=True, text=True, timeout=20)
+        if res.returncode == 0 and res.stdout.strip():
+            lines = res.stdout.strip().splitlines()
+            return lines[0], (lines[1] if len(lines) > 1 else lines[0])
+    return None, None
+
+
 def stream_ffmpeg(sock, url):
     """Use yt-dlp + ffmpeg to stream 320x200 RGB24 + 4kHz mono U8 PCM."""
-    ytdlp = shutil.which("yt-dlp")
-    ffmpeg = shutil.which("ffmpeg")
-    if not (ytdlp and ffmpeg):
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
         return False
 
-    # Resolve direct media URL
-    res = subprocess.run([ytdlp, "-g", "-f", "best[height<=480]/best", url],
-                         capture_output=True, text=True, timeout=20)
-    if res.returncode != 0 or not res.stdout.strip():
+    v_url, a_url = resolve_media_urls(url)
+    if not v_url:
         sock.sendall(make_packet(PKT_ERROR, b"yt-dlp failed to resolve stream"))
         return True
 
-    media_url = res.stdout.strip().splitlines()[0]
     sock.sendall(make_packet(PKT_PALETTE, PAL_6BIT_BYTES))
 
     v_cmd = [
-        ffmpeg, "-loglevel", "error", "-i", media_url,
-        "-vf", f"scale={WIDTH}:{HEIGHT},fps={FPS}",
+        ffmpeg, "-loglevel", "error", "-i", v_url,
+        "-vf", f"scale=160:100,scale={WIDTH}:{HEIGHT}:flags=neighbor,fps={FPS}",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"
     ]
     a_cmd = [
-        ffmpeg, "-loglevel", "error", "-i", media_url,
+        ffmpeg, "-loglevel", "error", "-i", (a_url or v_url),
         "-vn", "-ac", "1", "-ar", str(AUDIO_RATE),
         "-f", "u8", "-"
     ]
@@ -259,8 +335,8 @@ def stream_ffmpeg(sock, url):
                 sock.sendall(make_packet(PKT_EOS))
                 break
             raw_a = a_proc.stdout.read(audio_chunk)
-            if not raw_a:
-                raw_a = bytes([128] * audio_chunk)
+            if len(raw_a) < audio_chunk:
+                raw_a = raw_a + bytes([128] * (audio_chunk - len(raw_a)))
 
             rgb = np.frombuffer(raw_v, dtype=np.uint8).reshape((HEIGHT, WIDTH, 3))
             idx = rgb_to_vga_indices(rgb)
@@ -477,11 +553,11 @@ def main():
         return
 
     query_str = " ".join(args.query).strip() or "retro 8bit synthwave animation"
-    has_ytdlp = shutil.which("yt-dlp") is not None
-    has_ffmpeg = shutil.which("ffmpeg") is not None
+    has_ytdlp = find_ytdlp() is not None
+    has_ffmpeg = find_ffmpeg() is not None
 
     print("=" * 64)
-    print("        RUTHWIN OS - YTUBE VIDEO BRIDGE (COM1 SERIAL)")
+    print("   RUTHWIN OS - UNIFIED INTERNET BRIDGE (YTUBE + CHROME COM1)")
     print("=" * 64)
     print(f"  Tools detected: yt-dlp={'YES' if has_ytdlp else 'NO'}, ffmpeg={'YES' if has_ffmpeg else 'NO'}")
 
@@ -489,12 +565,12 @@ def main():
     if args.file:
         catalog = [{"title": f"Local: {os.path.basename(args.file)}", "dur": "FILE", "file": args.file}]
     elif has_ytdlp and has_ffmpeg:
-        print(f"  Searching YouTube for: {query_str} ...")
+        print(f"  Fetching initial live YouTube catalog for: {query_str} ...")
         catalog = search_ytdlp(query_str)
 
     if not catalog:
         if not (has_ytdlp and has_ffmpeg):
-            print("  [INFO] yt-dlp/ffmpeg not found on PATH; serving built-in 5-video VGA catalog.")
+            print("  [INFO] yt-dlp/ffmpeg not found; serving built-in 5-video VGA catalog.")
         else:
             print("  [INFO] Search returned no results; falling back to built-in VGA catalog.")
         catalog = BUILTIN_CATALOG
@@ -506,7 +582,7 @@ def main():
         try:
             sock.connect((HOST, args.port))
             connected = True
-            print("  -> Connected to QEMU COM1! Waiting for YTUBE.APP requests...\n")
+            print("  -> Connected to QEMU COM1! Ready for YTUBE.APP & CHROME.APP...\n")
             break
         except Exception:
             if attempt % 5 == 0:
@@ -518,6 +594,7 @@ def main():
         return
 
     list_payload = encode_video_list([(v["title"], v["dur"]) for v in catalog])
+    chrome_session = None
 
     try:
         while True:
@@ -528,6 +605,7 @@ def main():
             if ptype == CMD_LIST:
                 q = ppayload.decode("ascii", "ignore").strip()
                 if q and has_ytdlp and has_ffmpeg and not args.file:
+                    print(f"[BRIDGE] Live YouTube search: {q!r} ...")
                     res = search_ytdlp(q)
                     if res:
                         catalog = res
@@ -545,9 +623,26 @@ def main():
                 else:
                     stream_builtin_demo(sock, item.get("ch", idx))
                 print("[BRIDGE] Stream finished.")
+            elif ptype in (CMD_BROWSE_URL, CMD_BROWSER_INPUT, CMD_BROWSER_TYPE):
+                if chrome_session is None:
+                    from chrome_bridge import ChromeBridgeSession
+                    chrome_session = ChromeBridgeSession()
+                try:
+                    if ptype == CMD_BROWSE_URL:
+                        title, cur_url, rle = chrome_session.navigate(ppayload.decode("ascii", "ignore"))
+                    elif ptype == CMD_BROWSER_INPUT:
+                        title, cur_url, rle = chrome_session.handle_input(ppayload)
+                    else:
+                        title, cur_url, rle = chrome_session.handle_type(ppayload)
+                    chrome_session.send_view_packets(sock, title, cur_url, rle)
+                except Exception as exc:
+                    print(f"[CHROME] Error: {exc}")
+                    sock.sendall(make_packet(PKT_ERROR, str(exc).encode("ascii", "replace")[:80]))
     except (KeyboardInterrupt, BrokenPipeError, ConnectionResetError):
         print("\n[BRIDGE] Disconnected.")
     finally:
+        if chrome_session is not None:
+            chrome_session.close()
         sock.close()
 
 

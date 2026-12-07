@@ -224,6 +224,8 @@ main_launcher:
 	je .launch_lab
 	cmp ax, 4
 	je .launch_ytube
+	cmp ax, 5
+	je .launch_chrome
 	jmp main_launcher
 
 .launch_cli:
@@ -237,6 +239,10 @@ main_launcher:
 
 .launch_ytube:
 	mov ax, ytube_app_name
+	jmp .run_named_app
+
+.launch_chrome:
+	mov ax, chrome_app_name
 
 .run_named_app:
 	mov cx, 32768
@@ -271,11 +277,12 @@ main_launcher:
 	dialog_string_2		db 'Please select an interface: OK for the', 0
 	dialog_string_3		db 'program menu, Cancel for command line.', 0
 
-	launcher_items		db 'Programs & Files,Command Line (RUTHWIN>),COMMAND LAB (Weeks 1-10),YTUBE Video Player', 0
+	launcher_items		db 'Programs & Files,Command Line (RUTHWIN>),COMMAND LAB (Weeks 1-10),YTUBE Video Player,CHROME Web Browser', 0
 	launcher_hdr1		db 'RUTHWIN OS Main Menu - Select a mode:', 0
 	launcher_hdr2		db 'Use arrow keys + Enter, or Esc to go back.', 0
 	lab_bin_name		db 'LAB.BIN', 0
 	ytube_app_name		db 'YTUBE.APP', 0
+	chrome_app_name		db 'CHROME.APP', 0
 	app_missing_1		db 'Selected application was not found on disk!', 0
 	app_missing_2		db 'Rebuild floppy image and try again.', 0
 

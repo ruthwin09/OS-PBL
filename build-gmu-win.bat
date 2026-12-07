@@ -37,6 +37,8 @@ pushd programs
 for %%f in (*.asm) do (
     if /I "%%~nf"=="ytube" (
         "%NASM%" -O0 -f bin "%%f" -o YTUBE.APP
+    ) else if /I "%%~nf"=="chrome" (
+        "%NASM%" -O0 -f bin "%%f" -o CHROME.APP
     ) else (
         "%NASM%" -O0 -f bin "%%f" -o "%%~nf.bin"
     )

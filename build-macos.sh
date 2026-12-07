@@ -4,7 +4,7 @@ if ! [ "$(id -u)" -eq 0 ]; then
  	echo "[info] Not running as root; using rootless Python FAT12 build for macOS."
 	nasm -O0 -f bin -o source/bootload/bootload.bin source/bootload/bootload.asm || exit 1
 	(cd source && nasm -O0 -f bin -o kernel.bin kernel.asm) || exit 1
-	(cd programs && for i in *.asm; do b=$(basename "$i" .asm); if [ "$b" = "ytube" ]; then nasm -O0 -f bin "$i" -o YTUBE.APP; else nasm -O0 -f bin "$i" -o "$b.bin"; fi; done) || exit 1
+	(cd programs && for i in *.asm; do b=$(basename "$i" .asm); if [ "$b" = "ytube" ]; then nasm -O0 -f bin "$i" -o YTUBE.APP; elif [ "$b" = "chrome" ]; then nasm -O0 -f bin "$i" -o CHROME.APP; else nasm -O0 -f bin "$i" -o "$b.bin"; fi; done) || exit 1
 	sh ./c_src/build-c-linux.sh || true
 	python3 tools/mkfloppy.py || exit 1
 	echo "[done] macOS rootless build completed: disk_images/gmuos.flp"
@@ -90,6 +90,8 @@ for i in *.asm; do
 	b="$(basename "$i" .asm)"
 	if [ "$b" = "ytube" ]; then
 		"$NASM_PATH" -O0 -f bin "$i" -o YTUBE.APP || exit 1
+	elif [ "$b" = "chrome" ]; then
+		"$NASM_PATH" -O0 -f bin "$i" -o CHROME.APP || exit 1
 	else
 		"$NASM_PATH" -O0 -f bin "$i" -o "$b.bin" || exit 1
 	fi
