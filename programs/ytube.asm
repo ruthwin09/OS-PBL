@@ -227,11 +227,13 @@ sb_write:
 ; ==================================================================
 sync_bridge_list:
 	mov word [query_len], 0
-	mov word [rx_wait_sync], 36
+	mov word [rx_wait_sync], 32	; ~1.8s per try x 4 retries = resilient auto-launch sync
+	mov byte [sync_tries], 4
 	jmp sync_bridge_common
 
 sync_bridge_query:
 	mov word [rx_wait_sync], 220	; ~12s for live internet yt-dlp search
+	mov byte [sync_tries], 1
 
 sync_bridge_common:
 	mov byte [bridge_online], 0
@@ -255,7 +257,11 @@ sync_bridge_common:
 	mov ax, [rx_wait_sync]
 	mov word [rx_timeout], ax
 	call recv_yt_packet
-	jc .offline
+	jnc .got_resp
+	dec byte [sync_tries]
+	jnz .send_req
+	jmp .offline
+.got_resp:
 	cmp byte [rx_type], PKT_LIST
 	jne .offline
 
@@ -1489,6 +1495,7 @@ ui_footer	db '[UP/DN]Sel [ENT]Play [S]Srch [O]Demo Q', 0
 msg_srch_lbl	db 'Search:', 0
 msg_searching	db 'Searching live YouTube over COM1...', 0
 rx_wait_sync	dw 36
+sync_tries	db 1
 query_len	dw 0
 search_buf	times 32 db 0
 

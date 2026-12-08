@@ -217,12 +217,20 @@ exit_chrome:
 navigate_input_buf:
 	call show_loading_banner
 	call drain_com1
+	mov byte [.tries], 2
+.retry:
 	mov al, CMD_BROWSE_URL
 	mov si, input_buf
 	mov cx, [input_len]
 	call send_yt_packet
 	call recv_browser_view
+	cmp byte [got_frame], 1
+	je .done
+	dec byte [.tries]
+	jnz .retry
+.done:
 	ret
+.tries db 2
 
 recv_browser_view:
 	mov byte [got_frame], 0

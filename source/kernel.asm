@@ -169,7 +169,7 @@ no_change:
 no_autorun_bin:
 	mov ax, autorun_bas_file_name
 	call os_file_exists
-	jc option_screen		; Skip next section if AUTORUN.BAS doesn't exist
+	jc check_smbios_autoboot	; Check QEMU SMBIOS RUTHWIN_AUTO=...
 
 	mov cx, 32768			; Otherwise load the program into RAM
 	call os_load_file
@@ -178,6 +178,48 @@ no_autorun_bin:
 	call os_run_basic		; Run the kernel's BASIC interpreter
 
 	jmp app_selector		; And go to the app selector menu when BASIC ends
+
+; ------------------------------------------------------------------
+; Auto-launch helper: scans BIOS segment 0xF000 for SMBIOS Type 11
+; string "RUTHWIN_AUTO=YTUBE|CAMERA|CHROME|LAB" (passed via QEMU -smbios)
+check_smbios_autoboot:
+	push es
+	mov ax, 0F000h
+	mov es, ax
+	xor bx, bx
+.scan:
+	cmp byte [es:bx], 'R'
+	jne .next
+	mov si, autoboot_prefix
+	mov di, bx
+	mov cx, 13
+.cmp_lp:
+	mov al, [si]
+	cmp al, [es:di]
+	jne .next
+	inc si
+	inc di
+	loop .cmp_lp
+
+	mov al, [es:di]
+	mov ah, [es:di+1]
+	pop es
+	cmp al, 'Y'
+	je near main_launcher.launch_ytube
+	cmp al, 'L'
+	je near main_launcher.launch_lab
+	cmp al, 'C'
+	jne option_screen
+	cmp ah, 'A'
+	je near main_launcher.launch_camera
+	cmp ah, 'H'
+	je near main_launcher.launch_chrome
+	jmp option_screen
+.next:
+	inc bx
+	cmp bx, 0FFF0h
+	jb .scan
+	pop es
 
 
 	; Now we display a dialog box offering the user a choice of
@@ -243,6 +285,10 @@ main_launcher:
 
 .launch_chrome:
 	mov ax, chrome_app_name
+	jmp .run_named_app
+
+.launch_camera:
+	mov ax, camera_bin_name
 
 .run_named_app:
 	mov cx, 32768
@@ -283,6 +329,8 @@ main_launcher:
 	lab_bin_name		db 'LAB.BIN', 0
 	ytube_app_name		db 'YTUBE.APP', 0
 	chrome_app_name		db 'CHROME.APP', 0
+	camera_bin_name		db 'CAMERA.BIN', 0
+	autoboot_prefix		db 'RUTHWIN_AUTO=', 0
 	app_missing_1		db 'Selected application was not found on disk!', 0
 	app_missing_2		db 'Rebuild floppy image and try again.', 0
 

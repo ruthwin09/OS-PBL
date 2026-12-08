@@ -16,4 +16,5 @@ qemu-system-i386 \
     -machine pcspk-audiodev=snd0 \
     -audiodev pa,id=snd0 \
     -serial tcp:127.0.0.1:23456,server,nowait \
+    -smbios type=11,value=RUTHWIN_AUTO=YTUBE \
     -boot a
