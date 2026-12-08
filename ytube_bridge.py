@@ -11,6 +11,7 @@ import json
 import math
 import os
 import queue
+import select
 import shutil
 import socket
 import struct
@@ -515,7 +516,7 @@ def main():
     has_ffmpeg = find_ffmpeg() is not None
 
     print("=" * 64)
-    print("   RUTHWIN OS - UNIFIED INTERNET BRIDGE (YTUBE + CHROME COM1)")
+    print("   RUTHWIN OS - ALL-IN-ONE BRIDGE (YTUBE + CHROME + CAMERA COM1)")
     print("=" * 64)
     print(f"  Tools detected: yt-dlp={'YES' if has_ytdlp else 'NO'}, ffmpeg={'YES' if has_ffmpeg else 'NO'}")
 
@@ -529,12 +530,13 @@ def main():
 
     print(f"  Connecting to QEMU COM1 at {HOST}:{args.port} ...")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     connected = False
     for attempt in range(60):
         try:
             sock.connect((HOST, args.port))
             connected = True
-            print("  -> Connected to QEMU COM1! Ready for YTUBE.APP & CHROME.APP...\n")
+            print("  -> Connected to QEMU COM1! Ready for YTUBE, CHROME & CAMERA!\n")
             break
         except Exception:
             if attempt % 5 == 0:
@@ -560,61 +562,164 @@ def main():
         initial_search_done.set()
 
     chrome_session = None
+    cam_state = {
+        "grabber": None,
+        "has_cam": False,
+        "mode": "M",
+        "sim": False,
+        "pal_sent": False,
+        "prev_idx": None,
+        "prev_rgb": None,
+        "frame_num": 0,
+        "t0": time.monotonic(),
+    }
+    rx_buf = bytearray()
+
+    def handle_camera_bytes(want_frame):
+        from webcam_streamer import (
+            LatestCameraGrabber,
+            apply_color_filter,
+            generate_hd_simulator_rgb,
+            make_cm_packet,
+            PKT_PALETTE as CAM_PALETTE,
+            PKT_FRAME as CAM_FRAME,
+            VIEW_W as CAM_W,
+            VIEW_H as CAM_H,
+        )
+        if cam_state["grabber"] is None:
+            g = LatestCameraGrabber()
+            cam_state["has_cam"] = g.open()
+            cam_state["grabber"] = g
+            cam_state["sim"] = not cam_state["has_cam"]
+            print(f"[CAM] Active source: {'Physical Webcam' if cam_state['has_cam'] else 'HD Simulator'}")
+        if not want_frame:
+            return
+        if not cam_state["pal_sent"]:
+            sock.sendall(make_cm_packet(CAM_PALETTE, PAL_6BIT_BYTES))
+            cam_state["pal_sent"] = True
+        raw_bgr = None if cam_state["sim"] else cam_state["grabber"].get_latest()
+        if raw_bgr is not None:
+            import cv2
+            flipped = cv2.flip(raw_bgr, 1)
+            rgb_small = cv2.cvtColor(
+                cv2.resize(flipped, (CAM_W, CAM_H), interpolation=cv2.INTER_AREA),
+                cv2.COLOR_BGR2RGB,
+            )
+        else:
+            rgb_small = generate_hd_simulator_rgb(time.monotonic() - cam_state["t0"])
+        filtered = apply_color_filter(rgb_small, cam_state["mode"])
+        idx = rgb_to_vga_indices(filtered, dither=True)
+        if (cam_state["frame_num"] % 30) == 0:
+            rle = encode_frame_smart(idx, target_max=12000)
+        else:
+            rle = encode_frame_smart(idx, cam_state["prev_idx"], filtered, cam_state["prev_rgb"], target_max=9000)
+        cam_state["prev_idx"] = idx
+        cam_state["prev_rgb"] = filtered
+        cam_state["frame_num"] += 1
+        sock.sendall(make_cm_packet(CAM_FRAME, rle))
 
     try:
         while True:
-            pkt = recv_packet(sock, timeout=0.2)
-            if not pkt:
-                continue
-            ptype, ppayload = pkt
-            if ptype == CMD_LIST:
-                q = ppayload.decode("ascii", "ignore").strip()
-                if q and has_ytdlp and has_ffmpeg and not args.file:
-                    print(f"[BRIDGE] Live YouTube search: {q!r} ...")
-                    res = search_ytdlp(q)
-                    if res:
+            rlist, _, _ = select.select([sock], [], [], 0.2)
+            if rlist:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ConnectionResetError("EOF from QEMU")
+                rx_buf.extend(chunk)
+
+            while rx_buf:
+                if rx_buf[0] == ord("Y"):
+                    if len(rx_buf) < 2:
+                        break
+                    if rx_buf[1] != ord("T"):
+                        del rx_buf[:1]
+                        continue
+                    if len(rx_buf) < 5:
+                        break
+                    ptype, plen = struct.unpack("<BH", bytes(rx_buf[2:5]))
+                    total = 6 + plen
+                    if len(rx_buf) < total:
+                        break
+                    hdr = bytes(rx_buf[2:5])
+                    ppayload = bytes(rx_buf[5 : 5 + plen])
+                    chk = rx_buf[5 + plen]
+                    del rx_buf[:total]
+                    calc = 0
+                    for b in hdr:
+                        calc ^= b
+                    for b in ppayload:
+                        calc ^= b
+                    if (calc & 0xFF) != chk:
+                        print("[BRIDGE] Warning: guest checksum mismatch")
+                        continue
+
+                    if ptype == CMD_LIST:
+                        q = ppayload.decode("ascii", "ignore").strip()
+                        if q and has_ytdlp and has_ffmpeg and not args.file:
+                            print(f"[BRIDGE] Live YouTube search: {q!r} ...")
+                            res = search_ytdlp(q)
+                            if res:
+                                with catalog_lock:
+                                    catalog = res
+                        elif not q:
+                            initial_search_done.wait(timeout=6.0)
                         with catalog_lock:
-                            catalog = res
-                elif not q:
-                    initial_search_done.wait(timeout=6.0)
-                with catalog_lock:
-                    cur_cat = list(catalog)
-                list_payload = encode_video_list([(v["title"], v["dur"]) for v in cur_cat])
-                print(f"[BRIDGE] Sending video catalog ({len(cur_cat)} entries)")
-                sock.sendall(make_packet(PKT_LIST, list_payload))
-            elif ptype == CMD_PLAY:
-                with catalog_lock:
-                    cur_cat = list(catalog)
-                idx = ppayload[0] % len(cur_cat) if ppayload else 0
-                want_audio = args.audio or (len(ppayload) >= 2 and ppayload[1] > 0)
-                item = cur_cat[idx]
-                mode_lbl = "audio+video" if want_audio else "video-only/silent"
-                print(f"[BRIDGE] Streaming [{idx+1}] {item['title']} ({mode_lbl}) ...")
-                if "url" in item and has_ytdlp and has_ffmpeg:
-                    stream_ffmpeg(sock, item["url"], want_audio=want_audio)
-                elif "file" in item:
-                    stream_local_cv2(sock, item["file"])
+                            cur_cat = list(catalog)
+                        list_payload = encode_video_list([(v["title"], v["dur"]) for v in cur_cat])
+                        print(f"[BRIDGE] Sending video catalog ({len(cur_cat)} entries)")
+                        sock.sendall(make_packet(PKT_LIST, list_payload))
+                    elif ptype == CMD_PLAY:
+                        with catalog_lock:
+                            cur_cat = list(catalog)
+                        idx = ppayload[0] % len(cur_cat) if ppayload else 0
+                        want_audio = args.audio or (len(ppayload) >= 2 and ppayload[1] > 0)
+                        item = cur_cat[idx]
+                        mode_lbl = "audio+video" if want_audio else "video-only/silent"
+                        print(f"[BRIDGE] Streaming [{idx+1}] {item['title']} ({mode_lbl}) ...")
+                        if "url" in item and has_ytdlp and has_ffmpeg:
+                            stream_ffmpeg(sock, item["url"], want_audio=want_audio)
+                        elif "file" in item:
+                            stream_local_cv2(sock, item["file"])
+                        else:
+                            stream_builtin_demo(sock, item.get("ch", idx))
+                        print("[BRIDGE] Stream finished.")
+                    elif ptype in (CMD_BROWSE_URL, CMD_BROWSER_INPUT, CMD_BROWSER_TYPE):
+                        if chrome_session is None:
+                            chrome_session = ChromeBridgeSession()
+                        try:
+                            if ptype == CMD_BROWSE_URL:
+                                title, cur_url, rle = chrome_session.navigate(ppayload.decode("ascii", "ignore"))
+                            elif ptype == CMD_BROWSER_INPUT:
+                                title, cur_url, rle = chrome_session.handle_input(ppayload)
+                            else:
+                                title, cur_url, rle = chrome_session.handle_type(ppayload)
+                            chrome_session.send_view_packets(sock, title, cur_url, rle)
+                        except Exception as exc:
+                            print(f"[CHROME] Error: {exc}")
+                            sock.sendall(make_packet(PKT_ERROR, str(exc).encode("ascii", "replace")[:80]))
+                elif chr(rx_buf[0]) in ("F", "M", "C", "R", "G", "B", " "):
+                    want_cam_frame = False
+                    while rx_buf and chr(rx_buf[0]) in ("F", "M", "C", "R", "G", "B", " "):
+                        c = chr(rx_buf[0])
+                        del rx_buf[:1]
+                        if c == "F":
+                            want_cam_frame = True
+                        elif c in ("M", "C", "R", "G", "B"):
+                            cam_state["mode"] = c
+                            cam_state["prev_idx"] = None
+                            cam_state["pal_sent"] = False
+                            print(f"[CAM] Mode switched -> {c}")
+                        elif c == " ":
+                            cam_state["sim"] = not cam_state["sim"]
+                            cam_state["prev_idx"] = None
+                    handle_camera_bytes(want_cam_frame)
                 else:
-                    stream_builtin_demo(sock, item.get("ch", idx))
-                print("[BRIDGE] Stream finished.")
-            elif ptype in (CMD_BROWSE_URL, CMD_BROWSER_INPUT, CMD_BROWSER_TYPE):
-                if chrome_session is None:
-                    from chrome_bridge import ChromeBridgeSession
-                    chrome_session = ChromeBridgeSession()
-                try:
-                    if ptype == CMD_BROWSE_URL:
-                        title, cur_url, rle = chrome_session.navigate(ppayload.decode("ascii", "ignore"))
-                    elif ptype == CMD_BROWSER_INPUT:
-                        title, cur_url, rle = chrome_session.handle_input(ppayload)
-                    else:
-                        title, cur_url, rle = chrome_session.handle_type(ppayload)
-                    chrome_session.send_view_packets(sock, title, cur_url, rle)
-                except Exception as exc:
-                    print(f"[CHROME] Error: {exc}")
-                    sock.sendall(make_packet(PKT_ERROR, str(exc).encode("ascii", "replace")[:80]))
+                    del rx_buf[:1]
     except (KeyboardInterrupt, BrokenPipeError, ConnectionResetError):
         print("\n[BRIDGE] Disconnected.")
     finally:
+        if cam_state["grabber"] is not None:
+            cam_state["grabber"].close()
         if chrome_session is not None:
             chrome_session.close()
         sock.close()

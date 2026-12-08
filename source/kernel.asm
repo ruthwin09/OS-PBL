@@ -268,6 +268,8 @@ main_launcher:
 	je .launch_ytube
 	cmp ax, 5
 	je .launch_chrome
+	cmp ax, 6
+	je .launch_camera
 	jmp main_launcher
 
 .launch_cli:
@@ -323,7 +325,7 @@ main_launcher:
 	dialog_string_2		db 'Please select an interface: OK for the', 0
 	dialog_string_3		db 'program menu, Cancel for command line.', 0
 
-	launcher_items		db 'Programs & Files,Command Line (RUTHWIN>),COMMAND LAB (Weeks 1-10),YTUBE Video Player,CHROME Web Browser', 0
+	launcher_items		db 'Programs & Files,Command Line (RUTHWIN>),COMMAND LAB (Weeks 1-10),YTUBE Video Player,CHROME Web Browser,HD Camera Viewer', 0
 	launcher_hdr1		db 'RUTHWIN OS Main Menu - Select a mode:', 0
 	launcher_hdr2		db 'Use arrow keys + Enter, or Esc to go back.', 0
 	lab_bin_name		db 'LAB.BIN', 0
