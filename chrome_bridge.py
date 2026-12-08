@@ -131,32 +131,51 @@ def rle_encode(flat_pixels):
 
 
 def encode_frame_smart(idx_frame, prev_idx=None, rgb_frame=None, prev_rgb=None, target_max=16000):
-    """Encode full or delta frame (using DELTA_SKIP=235) cleanly under COM1 budget."""
+    """Encode full or delta frame (DELTA_SKIP=235), picking smallest clean encoding."""
+    best = None
+    unchanged = None
+
     if prev_idx is not None and prev_idx.shape == idx_frame.shape:
         if rgb_frame is not None and prev_rgb is not None:
             diff = np.abs(rgb_frame.astype(np.int16) - prev_rgb.astype(np.int16))
-            unchanged = (diff.max(axis=2) < 10) | (idx_frame == prev_idx)
+            unchanged = (diff.max(axis=2) < 6) | (idx_frame == prev_idx)
         else:
             unchanged = idx_frame == prev_idx
         if np.mean(unchanged) > 0.25:
             delta = idx_frame.copy()
             delta[unchanged] = DELTA_SKIP
             d_rle = rle_encode(delta)
-            if len(d_rle) <= 58000:
-                return d_rle
+            best = d_rle
+            if len(best) <= target_max:
+                return best
 
-    rle = rle_encode(idx_frame)
-    if len(rle) > target_max:
-        # Smooth 2x horizontally only when keyframe exceeds fast serial target
-        small = np.array(idx_frame, dtype=np.uint8, copy=True)
-        small[:, 1::2] = small[:, ::2]
-        rle = rle_encode(small)
-    if len(rle) > 58000:
+    k_rle = rle_encode(idx_frame)
+    if best is None or len(k_rle) < len(best):
+        best = k_rle
+    if len(best) <= target_max:
+        return best
+
+    # Aligned 2x horizontal smooth (preserving 2-px pairs on DELTA_SKIP to avoid 1px holes)
+    small = np.array(idx_frame, dtype=np.uint8, copy=True)
+    small[:, 1::2] = small[:, ::2]
+    k2_rle = rle_encode(small)
+    if len(k2_rle) < len(best):
+        best = k2_rle
+    if unchanged is not None and len(best) > target_max:
+        u2 = unchanged[:, ::2] & unchanged[:, 1::2]
+        small_d = small.copy()
+        small_d[:, 0::2][u2] = DELTA_SKIP
+        small_d[:, 1::2][u2] = DELTA_SKIP
+        d2_rle = rle_encode(small_d)
+        if len(d2_rle) < len(best):
+            best = d2_rle
+
+    if len(best) > 58000:
         small[:, 1::4] = small[:, ::4]
         small[:, 2::4] = small[:, ::4]
         small[:, 3::4] = small[:, ::4]
-        rle = rle_encode(small)
-    return rle
+        best = rle_encode(small)
+    return best
 
 
 def make_packet(pkt_type, payload=b""):
