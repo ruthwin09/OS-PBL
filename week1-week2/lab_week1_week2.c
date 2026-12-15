@@ -546,7 +546,7 @@ static void menu(void) {
         out_line("RUTHWIN OS - WEEK 1 & 2 COMMAND LAB");
         out_line("[1] Run Week 1  [2] Run Week 2  [A] Run Both  [H] Help");
         for (i = 0; i < NUM_CMDS; i++) {
-            out_s("  "); out_int(i + 1); out_s(". ");
+            out_s("  ["); out_int(i + 3); out_s("] ");
             out_s(g_cmds[i].name); out_nl();
         }
         out_line("[Q] Exit");
@@ -559,7 +559,7 @@ static void menu(void) {
         else if (selection[0] == '2' && !selection[1]) run_week(2);
         else {
             choice = parse_int(selection);
-            if (choice >= 1 && choice <= NUM_CMDS) run_cmd(&g_cmds[choice - 1], "");
+            if (choice >= 3 && choice <= NUM_CMDS + 2) run_cmd(&g_cmds[choice - 3], "");
         }
         pause_if_interactive();
     }
